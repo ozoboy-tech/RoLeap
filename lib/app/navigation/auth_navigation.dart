@@ -1,34 +1,41 @@
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:material_ui/material_ui.dart';
 
 import '../../features/auth/presentation/auth_screen.dart';
 
-/// Centralise les déplacements dans le parcours d'accès.
+/// Navigation centralisée du module Accès.
 ///
-/// Les écrans ne manipulent pas directement les routes
-/// et ne transmettent jamais de mot de passe.
+/// Les différentes pages ne reçoivent aucune information
+/// confidentielle dans leurs noms de routes.
 abstract final class AuthNavigation {
-  // Ouvrir l'inscription depuis Bienvenue.
   static void openSignUp(BuildContext context) {
     _open(context, AuthMode.signUp);
   }
 
-  // Ouvrir la connexion depuis Bienvenue.
   static void openSignIn(BuildContext context) {
     _open(context, AuthMode.signIn);
   }
-
-  // ==========================================================
-  // CONSTRUCTION COMMUNE DES ROUTES
-  // ==========================================================
 
   static void _open(
     BuildContext context,
     AuthMode mode, {
     String email = '',
-    bool replace = false,
+    AuthNotice? notice,
   }) {
-    // Ignorer les doubles appuis pendant une navigation.
+    // Bloquer les doubles appuis pendant une transition.
     if (ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+
+    // Les écrans qui simulent l'utilisation d'un lien
+    // de récupération restent limités au développement.
+    //
+    // Une future intégration devra vérifier le véritable lien
+    // et la session de récupération avant d'autoriser la suite.
+    if (!kDebugMode &&
+        (mode == AuthMode.inbox ||
+            mode == AuthMode.newPassword ||
+            notice != null)) {
       return;
     }
 
@@ -36,54 +43,64 @@ abstract final class AuthNavigation {
 
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
 
-    // Les noms de routes ne contiennent aucune donnée personnelle.
-    final routeName = switch (mode) {
+    // Noms techniques sans adresse e-mail ni mot de passe.
+    final name = switch (mode) {
       AuthMode.signUp => '/auth/sign-up',
       AuthMode.signIn => '/auth/sign-in',
       AuthMode.recovery => '/auth/recovery',
+      AuthMode.inbox => '/auth/check-email',
+      AuthMode.newPassword => '/auth/new-password',
     };
 
-    final settings = RouteSettings(name: routeName);
+    final settings = RouteSettings(name: name);
 
-    // Construire l'écran demandé.
     Widget buildScreen(BuildContext routeContext) {
       return AuthScreen(
         mode: mode,
         initialEmail: email,
+        notice: notice,
 
-        onNavigate: (destination, currentEmail) {
+        onNavigate: (destination, currentEmail, feedback) {
           _open(
             routeContext,
             destination,
             email: currentEmail,
-
-            // L'inscription et la connexion se remplacent.
-            // Cela évite d'accumuler inutilement les écrans.
-            //
-            // La récupération conserve la connexion derrière elle
-            // afin que le bouton Retour fonctionne naturellement.
-            replace: destination != AuthMode.recovery,
+            notice: feedback,
           );
         },
       );
     }
 
-    // Respecter les préférences d'accessibilité du téléphone.
+    // Respecter la réduction des animations du système.
     final Route<void> route = reduceMotion
         ? PageRouteBuilder<void>(
             settings: settings,
+
             transitionDuration: Duration.zero,
             reverseTransitionDuration: Duration.zero,
+
             pageBuilder: (context, animation, secondaryAnimation) {
               return buildScreen(context);
             },
           )
         : MaterialPageRoute<void>(settings: settings, builder: buildScreen);
 
-    if (replace) {
-      navigator.pushReplacement<void, void>(route);
-    } else {
-      navigator.push<void>(route);
+    // Les écrans d'inscription et de connexion repartent
+    // toujours du premier écran Bienvenue.
+    //
+    // Ainsi, après la récupération, le bouton Retour
+    // ne rouvre pas les anciens formulaires de mot de passe.
+    if (mode == AuthMode.signUp || mode == AuthMode.signIn) {
+      navigator.pushAndRemoveUntil<void>(
+        route,
+        (previousRoute) => previousRoute.isFirst,
+      );
+
+      return;
     }
+
+    // Conserver les étapes intermédiaires pour permettre
+    // de corriger une adresse ou de revenir en arrière.
+    navigator.push<void>(route);
   }
 }

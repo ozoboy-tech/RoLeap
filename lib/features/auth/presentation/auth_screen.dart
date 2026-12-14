@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:material_ui/material_ui.dart';
 
@@ -6,28 +7,38 @@ import '../../../shared/widgets/roleap_primary_button.dart';
 
 import 'widgets/auth_artwork.dart';
 import 'widgets/auth_components.dart';
+import 'widgets/auth_feedback.dart';
 
-/// Les trois destinations actuellement disponibles.
-enum AuthMode { signUp, signIn, recovery }
+// Rendre les états de confirmation disponibles
+// au gestionnaire central de navigation.
+export 'widgets/auth_feedback.dart' show AuthNotice;
 
-/// Écran commun au parcours d'accès.
+/// Les différentes étapes du parcours Accès.
+enum AuthMode { signUp, signIn, recovery, inbox, newPassword }
+
+/// Écran partagé du module Accès.
 ///
-/// Les différentes vues partagent leur identité visuelle
-/// et adaptent leur contenu selon le mode demandé.
+/// Les vues de confirmation utilisent le formulaire de connexion
+/// accompagné d'un bandeau adapté à la situation.
 class AuthScreen extends StatefulWidget {
   const AuthScreen({
     super.key,
     required this.mode,
     required this.onNavigate,
     this.initialEmail = '',
+    this.notice,
   });
 
   final AuthMode mode;
 
-  // Seule l'adresse e-mail peut être transmise entre les vues.
   final String initialEmail;
 
-  final void Function(AuthMode destination, String email) onNavigate;
+  final AuthNotice? notice;
+
+  // Les mots de passe ne font jamais partie des paramètres
+  // transmis au gestionnaire de navigation.
+  final void Function(AuthMode destination, String email, AuthNotice? notice)
+  onNavigate;
 
   @override
   State<AuthScreen> createState() => _AuthScreenState();
@@ -35,61 +46,81 @@ class AuthScreen extends StatefulWidget {
 
 class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
   // ==========================================================
-  // 1. ÉTAT DU FORMULAIRE
+  // 1. CONTRÔLEURS ET ÉTAT LOCAL
   // ==========================================================
 
   final _formKey = GlobalKey<FormState>();
 
-  late final TextEditingController _emailController;
+  late final TextEditingController _email;
 
-  final _passwordController = TextEditingController();
+  final _password = TextEditingController();
+  final _confirmation = TextEditingController();
 
   final _emailFocus = FocusNode();
   final _passwordFocus = FocusNode();
+  final _confirmationFocus = FocusNode();
 
   bool _passwordVisible = false;
+  bool _confirmationVisible = false;
 
   bool get _signUp => widget.mode == AuthMode.signUp;
 
+  bool get _signIn => widget.mode == AuthMode.signIn;
+
   bool get _recovery => widget.mode == AuthMode.recovery;
+
+  bool get _inbox => widget.mode == AuthMode.inbox;
+
+  bool get _newPassword => widget.mode == AuthMode.newPassword;
+
+  bool get _account => _signIn || _signUp;
 
   @override
   void initState() {
     super.initState();
 
-    // Réutiliser l'adresse déjà saisie dans le parcours.
-    _emailController = TextEditingController(text: widget.initialEmail);
+    _email = TextEditingController(text: widget.initialEmail);
 
     WidgetsBinding.instance.addObserver(this);
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // Remasquer le mot de passe lorsque l'application
+    // Remasquer les deux champs lorsque l'application
     // perd son état actif.
-    if (state != AppLifecycleState.resumed && _passwordVisible && mounted) {
-      setState(() {
-        _passwordVisible = false;
-      });
+    if (state != AppLifecycleState.resumed && mounted) {
+      _hidePasswords();
     }
+  }
+
+  void _hidePasswords() {
+    if (!_passwordVisible && !_confirmationVisible) {
+      return;
+    }
+
+    setState(() {
+      _passwordVisible = false;
+      _confirmationVisible = false;
+    });
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
 
-    // Libérer les contrôleurs et les ressources de saisie.
-    _emailController.dispose();
-    _passwordController.dispose();
+    _email.dispose();
+    _password.dispose();
+    _confirmation.dispose();
 
     _emailFocus.dispose();
     _passwordFocus.dispose();
+    _confirmationFocus.dispose();
 
     super.dispose();
   }
 
   // ==========================================================
-  // 2. VALIDATION LOCALE
+  // 2. VALIDATION DES CHAMPS
   // ==========================================================
 
   String? _validateEmail(String? value) {
@@ -99,11 +130,9 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
       return 'Saisissez votre adresse e-mail.';
     }
 
-    // Contrôle de format pour aider la personne à corriger
-    // une erreur de saisie avant toute future requête.
-    final emailPattern = RegExp(r'^[^@\s]+@[^@\s.]+(?:\.[^@\s.]+)+$');
+    final pattern = RegExp(r'^[^@\s]+@[^@\s.]+(?:\.[^@\s.]+)+$');
 
-    if (!emailPattern.hasMatch(email)) {
+    if (!pattern.hasMatch(email)) {
       return 'Vérifiez le format de votre adresse e-mail.';
     }
 
@@ -111,27 +140,42 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
   }
 
   String? _validatePassword(String? value) {
-    // Ne pas modifier le mot de passe avec trim().
-    // Les espaces peuvent faire partie de la saisie.
     if (value == null || value.isEmpty) {
+      if (_newPassword) {
+        return 'Saisissez votre nouveau mot de passe.';
+      }
+
       return _signUp
           ? 'Choisissez un mot de passe.'
           : 'Saisissez votre mot de passe.';
     }
 
-    // La politique définitive de création des mots de passe
-    // sera alignée sur celle du service d'authentification.
+    // La politique définitive sera définie lors
+    // du raccordement au service d'authentification.
+    return null;
+  }
+
+  String? _validateConfirmation(String? value) {
+    if (value == null || value.isEmpty) {
+      return 'Confirmez votre nouveau mot de passe.';
+    }
+
+    // Comparer exactement les deux saisies.
+    // Aucune transformation et aucune suppression d'espace.
+    if (value != _password.text) {
+      return 'Les mots de passe ne correspondent pas.';
+    }
+
     return null;
   }
 
   // ==========================================================
-  // 3. MESSAGES TEMPORAIRES DU PROTOTYPE
+  // 3. MESSAGES TEMPORAIRES
   // ==========================================================
 
   void _showMessage(String message) {
     final messenger = ScaffoldMessenger.of(context);
 
-    // Éviter l'accumulation des messages après plusieurs appuis.
     messenger.removeCurrentSnackBar();
 
     messenger.showSnackBar(
@@ -146,68 +190,26 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
   }
 
   // ==========================================================
-  // 4. VALIDATION DU FORMULAIRE
+  // 4. NAVIGATION ET CONFIDENTIALITÉ
   // ==========================================================
 
-  void _submit() {
-    final valid = _formKey.currentState?.validate() ?? false;
+  void _clearPasswords() {
+    _password.clear();
+    _confirmation.clear();
 
-    if (!valid) {
-      // Placer le curseur sur le premier champ incorrect.
-      if (_validateEmail(_emailController.text) != null) {
-        _emailFocus.requestFocus();
-      } else if (!_recovery) {
-        _passwordFocus.requestFocus();
-      }
-
-      return;
-    }
-
-    FocusScope.of(context).unfocus();
-
-    // Le prototype ne conserve pas le mot de passe
-    // après une validation réussie.
-    _passwordController.clear();
-
-    if (_passwordVisible) {
-      setState(() {
-        _passwordVisible = false;
-      });
-    }
-
-    // Aucun appel réseau, aucune création de session
-    // et aucune simulation trompeuse d'authentification.
-    final message = switch (widget.mode) {
-      AuthMode.signUp =>
-        'Formulaire valide. La création de compte reste inactive.',
-
-      AuthMode.signIn => 'Formulaire valide. La connexion reste inactive.',
-
-      AuthMode.recovery => 'Adresse valide. Aucun e-mail n’a été envoyé.',
-    };
-
-    _showMessage(message);
+    _hidePasswords();
   }
 
-  // ==========================================================
-  // 5. CHANGEMENT D'ÉCRAN
-  // ==========================================================
-
-  void _navigate(AuthMode destination) {
+  void _navigate(AuthMode destination, [AuthNotice? notice]) {
     FocusScope.of(context).unfocus();
 
     ScaffoldMessenger.of(context).removeCurrentSnackBar();
 
-    // Ne jamais transférer le mot de passe vers une autre vue.
-    _passwordController.clear();
+    // Les données de saisie sensibles restent limitées
+    // à l'écran dans lequel elles ont été saisies.
+    _clearPasswords();
 
-    if (_passwordVisible) {
-      setState(() {
-        _passwordVisible = false;
-      });
-    }
-
-    widget.onNavigate(destination, _emailController.text.trim());
+    widget.onNavigate(destination, _email.text.trim(), notice);
   }
 
   void _goBack() {
@@ -215,58 +217,197 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
 
     ScaffoldMessenger.of(context).removeCurrentSnackBar();
 
+    _clearPasswords();
+
     Navigator.of(context).maybePop();
   }
 
   // ==========================================================
-  // 6. STRUCTURE GÉNÉRALE
+  // 5. VALIDATION DE L'ÉTAPE COURANTE
+  // ==========================================================
+
+  void _submit() {
+    final valid = _formKey.currentState?.validate() ?? false;
+
+    if (!valid) {
+      if (!_newPassword && _validateEmail(_email.text) != null) {
+        _emailFocus.requestFocus();
+      } else if (_password.text.isEmpty) {
+        _passwordFocus.requestFocus();
+      } else if (_newPassword) {
+        _confirmationFocus.requestFocus();
+      }
+
+      return;
+    }
+
+    FocusScope.of(context).unfocus();
+
+    // Vue 04 vers vue 05.
+    if (_recovery) {
+      if (kDebugMode) {
+        _navigate(AuthMode.inbox);
+      } else {
+        _showMessage('La récupération de compte est indisponible.');
+      }
+
+      return;
+    }
+
+    // Vue 06 vers vue 07.
+    if (_newPassword) {
+      // Cette simulation sera remplacée par la confirmation
+      // du service de récupération lorsque celui-ci sera intégré.
+      if (kDebugMode) {
+        _navigate(AuthMode.signIn, AuthNotice.passwordChanged);
+      } else {
+        _clearPasswords();
+
+        _showMessage('La modification est indisponible.');
+      }
+
+      return;
+    }
+
+    // Inscription et connexion encore locales.
+    _clearPasswords();
+
+    _showMessage(
+      _signUp
+          ? 'Formulaire valide. La création de compte reste inactive.'
+          : 'Formulaire valide. La connexion reste inactive.',
+    );
+  }
+
+  // ==========================================================
+  // 6. SIMULATION D'ANNULATION GOOGLE ET APPLE
+  // ==========================================================
+
+  Future<void> _previewProvider(bool google) async {
+    if (!kDebugMode) {
+      _showMessage('Ce mode de connexion est indisponible.');
+
+      return;
+    }
+
+    FocusScope.of(context).unfocus();
+
+    _hidePasswords();
+
+    final provider = google ? 'Google' : 'Apple';
+
+    // Cette fenêtre appartient à RoLeap.
+    // Elle ne reproduit aucun formulaire d'identification externe.
+    final cancelled = await showDialog<bool>(
+      context: context,
+
+      animationStyle: AnimationStyle.noAnimation,
+
+      builder: (dialogContext) {
+        return AlertDialog(
+          scrollable: true,
+
+          title: Text('Aperçu $provider'),
+
+          content: const Text(
+            'Simulation locale du parcours. '
+            'Aucun service externe ne sera contacté.',
+          ),
+
+          actions: [
+            TextButton(
+              onPressed: () {
+                Navigator.of(dialogContext).pop(false);
+              },
+              child: const Text('Fermer'),
+            ),
+
+            TextButton(
+              onPressed: () {
+                Navigator.of(dialogContext).pop(true);
+              },
+              child: const Text('Simuler l’annulation'),
+            ),
+          ],
+        );
+      },
+    );
+
+    // L'écran peut avoir été fermé pendant l'attente.
+    if (!mounted || cancelled != true) {
+      return;
+    }
+
+    _navigate(
+      AuthMode.signIn,
+      google ? AuthNotice.googleCancelled : AuthNotice.appleCancelled,
+    );
+  }
+
+  // ==========================================================
+  // 7. TEXTES DES MAQUETTES
+  // ==========================================================
+
+  String get _title => switch (widget.mode) {
+    AuthMode.signUp => 'Créer un compte',
+    AuthMode.signIn => 'Se connecter',
+    AuthMode.recovery => 'Mot de passe oublié ?',
+    AuthMode.inbox => 'Vérifiez vos e-mails',
+    AuthMode.newPassword => 'Nouveau mot de passe',
+  };
+
+  String get _description => switch (widget.mode) {
+    AuthMode.signUp => 'Vous pourrez compléter votre profil plus tard.',
+
+    AuthMode.signIn =>
+      'Utilisez le même mode de connexion que lors '
+          'de votre inscription.',
+
+    AuthMode.recovery =>
+      'Indiquez l’adresse e-mail de votre compte '
+          'pour recevoir un lien de réinitialisation.',
+
+    AuthMode.inbox =>
+      'Si un compte est associé à cette adresse, '
+          'vous recevrez un lien pour choisir '
+          'un nouveau mot de passe.',
+
+    AuthMode.newPassword =>
+      'Choisissez un nouveau mot de passe '
+          'pour votre compte RoLeap.',
+  };
+
+  String get _action => switch (widget.mode) {
+    AuthMode.signUp => 'Créer mon compte',
+    AuthMode.signIn => 'Se connecter',
+    AuthMode.recovery => 'Recevoir le lien',
+    AuthMode.inbox => 'Retour à la connexion',
+    AuthMode.newPassword => 'Enregistrer le mot de passe',
+  };
+
+  // ==========================================================
+  // 8. STRUCTURE GÉNÉRALE
   // ==========================================================
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+
     final dark = theme.brightness == Brightness.dark;
 
-    final titleColor = dark ? const Color(0xFFFAFAFF) : const Color(0xFF101128);
+    final main = dark ? const Color(0xFFFAFAFF) : const Color(0xFF101128);
 
-    final descriptionColor = dark
-        ? const Color(0xFFC9CBE6)
-        : const Color(0xFF545572);
+    final secondary = dark ? const Color(0xFFC9CBE6) : const Color(0xFF545572);
 
-    final linkColor = dark ? const Color(0xFFB9BFFF) : const Color(0xFF483DD6);
+    final link = dark ? const Color(0xFFB9BFFF) : const Color(0xFF483DD6);
 
-    // Tous les textes correspondent aux vues du lot 02.
-    final title = switch (widget.mode) {
-      AuthMode.signUp => 'Créer un compte',
-      AuthMode.signIn => 'Se connecter',
-      AuthMode.recovery => 'Mot de passe oublié ?',
-    };
-
-    final description = switch (widget.mode) {
-      AuthMode.signUp => 'Vous pourrez compléter votre profil plus tard.',
-
-      AuthMode.signIn =>
-        'Utilisez le même mode de connexion que lors '
-            'de votre inscription.',
-
-      AuthMode.recovery =>
-        'Indiquez l’adresse e-mail de votre compte '
-            'pour recevoir un lien de réinitialisation.',
-    };
-
-    final action = switch (widget.mode) {
-      AuthMode.signUp => 'Créer mon compte',
-      AuthMode.signIn => 'Se connecter',
-      AuthMode.recovery => 'Recevoir le lien',
-    };
+    final notice = kDebugMode ? widget.notice : null;
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
 
       child: Scaffold(
         backgroundColor: theme.scaffoldBackgroundColor,
-
-        // Laisser Flutter adapter la hauteur au clavier.
         resizeToAvoidBottomInset: true,
 
         body: RoLeapBackground(
@@ -289,235 +430,125 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
 
                     children: [
-                      // Barre supérieure commune aux trois écrans.
-                      _buildHeader(dark, titleColor),
+                      _buildHeader(dark, main),
 
-                      if (_recovery) ...[
-                        const SizedBox(height: 11),
-                        const AuthRecoveryArtwork(),
-                        const SizedBox(height: 5),
+                      // Illustration des vues 04, 05 et 06.
+                      if (!_account) ...[
+                        SizedBox(
+                          height: _inbox
+                              ? 43
+                              : _newPassword
+                              ? 6
+                              : 11,
+                        ),
+
+                        AuthRecoveryArtwork(
+                          symbol: _inbox
+                              ? RecoverySymbol.email
+                              : _newPassword
+                              ? RecoverySymbol.lock
+                              : RecoverySymbol.key,
+                        ),
+
+                        SizedBox(height: _inbox ? 12 : 5),
                       ] else
                         const SizedBox(height: 32),
 
-                      // ----------------------------------------
-                      // TITRE ET DESCRIPTION
-                      // ----------------------------------------
+                      // Titre principal.
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 24),
 
-                        child: Column(
-                          crossAxisAlignment: _recovery
-                              ? CrossAxisAlignment.center
-                              : CrossAxisAlignment.start,
+                        child: Semantics(
+                          header: true,
 
-                          children: [
-                            Semantics(
-                              header: true,
+                          child: Text(
+                            _title,
 
-                              child: Text(
-                                title,
+                            textAlign: _account
+                                ? TextAlign.start
+                                : TextAlign.center,
 
-                                textAlign: _recovery
-                                    ? TextAlign.center
-                                    : TextAlign.start,
+                            style: theme.textTheme.headlineLarge?.copyWith(
+                              fontSize: _account
+                                  ? 33.5
+                                  : _inbox
+                                  ? 32
+                                  : 30.9,
 
-                                style: theme.textTheme.headlineLarge?.copyWith(
-                                  fontSize: _recovery ? 30.9 : 33.5,
-                                  fontWeight: FontWeight.w700,
-                                  letterSpacing: -1.27,
-                                  height: 1.20,
-                                  color: titleColor,
-                                ),
-                              ),
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: -1.26,
+                              height: 1.2,
+                              color: main,
                             ),
-
-                            SizedBox(height: _recovery ? 15 : 9),
-
-                            Text(
-                              description,
-
-                              textAlign: _recovery
-                                  ? TextAlign.center
-                                  : TextAlign.start,
-
-                              style: TextStyle(
-                                fontSize: 15.75,
-                                fontWeight: const FontWeight(475),
-                                letterSpacing: -0.27,
-                                height: 23 / 15.75,
-                                color: descriptionColor,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-
-                      SizedBox(
-                        height: _recovery
-                            ? 36
-                            : _signUp
-                            ? 32
-                            : 21,
-                      ),
-
-                      // ----------------------------------------
-                      // PANNEAU DU FORMULAIRE
-                      // ----------------------------------------
-                      AuthPanel(
-                        child: Form(
-                          key: _formKey,
-
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-
-                            children: [
-                              // Les fournisseurs ne sont proposés
-                              // que sur inscription et connexion.
-                              if (!_recovery) ...[
-                                AuthProviderButton(
-                                  google: true,
-
-                                  onPressed: () {
-                                    _showMessage(
-                                      'La connexion Google '
-                                      'sera disponible ultérieurement.',
-                                    );
-                                  },
-                                ),
-
-                                const SizedBox(height: 12),
-
-                                AuthProviderButton(
-                                  google: false,
-
-                                  onPressed: () {
-                                    _showMessage(
-                                      'La connexion Apple '
-                                      'sera disponible ultérieurement.',
-                                    );
-                                  },
-                                ),
-
-                                const SizedBox(height: 24),
-
-                                const AuthSeparator(),
-
-                                const SizedBox(height: 22),
-                              ],
-
-                              // --------------------------------
-                              // ADRESSE E-MAIL
-                              // --------------------------------
-                              AuthField(
-                                label: 'Adresse e-mail',
-                                hint: 'vous@exemple.com',
-
-                                controller: _emailController,
-                                focusNode: _emailFocus,
-
-                                validator: _validateEmail,
-
-                                lastField: _recovery,
-
-                                onSubmitted: () {
-                                  if (_recovery) {
-                                    _submit();
-                                  } else {
-                                    _passwordFocus.requestFocus();
-                                  }
-                                },
-                              ),
-
-                              // --------------------------------
-                              // MOT DE PASSE
-                              // --------------------------------
-                              if (!_recovery) ...[
-                                const SizedBox(height: 21),
-
-                                AuthField(
-                                  label: 'Mot de passe',
-
-                                  hint: _signUp
-                                      ? 'Choisissez un mot de passe'
-                                      : 'Votre mot de passe',
-
-                                  controller: _passwordController,
-                                  focusNode: _passwordFocus,
-
-                                  password: true,
-                                  visible: _passwordVisible,
-                                  lastField: true,
-
-                                  validator: _validatePassword,
-                                  onSubmitted: _submit,
-
-                                  // Afficher ou masquer la saisie
-                                  // sans modifier sa valeur.
-                                  onToggle: () {
-                                    setState(() {
-                                      _passwordVisible = !_passwordVisible;
-                                    });
-                                  },
-                                ),
-                              ],
-
-                              // --------------------------------
-                              // LIEN DE RÉCUPÉRATION
-                              // --------------------------------
-                              if (widget.mode == AuthMode.signIn) ...[
-                                const SizedBox(height: 4),
-
-                                Align(
-                                  alignment: Alignment.centerRight,
-
-                                  child: TextButton(
-                                    onPressed: () {
-                                      _navigate(AuthMode.recovery);
-                                    },
-
-                                    style: TextButton.styleFrom(
-                                      foregroundColor: linkColor,
-                                      padding: EdgeInsets.zero,
-
-                                      textStyle: const TextStyle(
-                                        fontFamily: 'Inter',
-                                        fontSize: 14.35,
-                                        fontWeight: FontWeight(635),
-                                        letterSpacing: -0.23,
-                                      ),
-                                    ),
-
-                                    child: const Text('Mot de passe oublié ?'),
-                                  ),
-                                ),
-
-                                const SizedBox(height: 15),
-                              ] else
-                                SizedBox(height: _recovery ? 17 : 23),
-
-                              // --------------------------------
-                              // ACTION PRINCIPALE
-                              // --------------------------------
-                              RoLeapPrimaryButton(
-                                label: action,
-                                onPressed: _submit,
-                              ),
-                            ],
                           ),
                         ),
                       ),
 
-                      // ----------------------------------------
-                      // CONTENU SOUS LE FORMULAIRE
-                      // ----------------------------------------
-                      if (_recovery)
-                        _buildRecoveryFooter(
-                          titleColor,
-                          descriptionColor,
-                          linkColor,
-                        )
-                      else
-                        _buildAccountFooter(descriptionColor, linkColor),
+                      // Les vues 07 et 08 remplacent
+                      // la description par un bandeau.
+                      if (notice != null) ...[
+                        const SizedBox(height: 13),
+
+                        AuthNoticeBanner(notice: notice),
+
+                        // Empêcher toute confusion pendant
+                        // les essais locaux de récupération.
+                        if (notice == AuthNotice.passwordChanged)
+                          const Padding(
+                            padding: EdgeInsets.only(top: 8),
+                            child: Text(
+                              'Simulation locale · Aucun compte modifié',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(fontSize: 12),
+                            ),
+                          ),
+
+                        const SizedBox(height: 20),
+                      ] else ...[
+                        SizedBox(height: _account ? 9 : 15),
+
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 24),
+
+                          child: Text(
+                            _description,
+
+                            textAlign: _account
+                                ? TextAlign.start
+                                : TextAlign.center,
+
+                            style: TextStyle(
+                              fontSize: 15.75,
+                              fontWeight: const FontWeight(475),
+                              letterSpacing: -0.24,
+                              height: 23 / 15.75,
+                              color: secondary,
+                            ),
+                          ),
+                        ),
+
+                        SizedBox(
+                          height: _signUp
+                              ? 32
+                              : _signIn
+                              ? 21
+                              : 36,
+                        ),
+                      ],
+
+                      // Sélection du contenu courant.
+                      if (_inbox)
+                        _buildInbox(main, secondary, link)
+                      else ...[
+                        _buildForm(link),
+
+                        if (_account)
+                          _buildAccountFooter(secondary, link)
+                        else if (_recovery)
+                          _buildRecoveryFooter(main, secondary, link)
+                        else
+                          _buildPasswordFooter(link),
+                      ],
                     ],
                   ),
                 ),
@@ -530,7 +561,7 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
   }
 
   // ==========================================================
-  // 7. EN-TÊTE COMMUN
+  // 9. EN-TÊTE COMMUN
   // ==========================================================
 
   Widget _buildHeader(bool dark, Color color) {
@@ -626,7 +657,293 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
   }
 
   // ==========================================================
-  // 8. PIED DES ÉCRANS INSCRIPTION ET CONNEXION
+  // 10. FORMULAIRES PARTAGÉS
+  // ==========================================================
+
+  Widget _buildForm(Color link) {
+    return AuthPanel(
+      child: Form(
+        key: _formKey,
+
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+
+          children: [
+            // Fournisseurs disponibles sur les vues de compte.
+            if (_account) ...[
+              AuthProviderButton(
+                google: true,
+                onPressed: () => _previewProvider(true),
+              ),
+
+              const SizedBox(height: 12),
+
+              AuthProviderButton(
+                google: false,
+                onPressed: () => _previewProvider(false),
+              ),
+
+              const SizedBox(height: 24),
+
+              const AuthSeparator(),
+
+              const SizedBox(height: 22),
+            ],
+
+            // Le nouveau mot de passe possède son propre
+            // formulaire sans champ d'adresse e-mail.
+            if (!_newPassword)
+              AuthField(
+                label: 'Adresse e-mail',
+                hint: 'vous@exemple.com',
+
+                controller: _email,
+                focusNode: _emailFocus,
+                validator: _validateEmail,
+
+                lastField: _recovery,
+
+                onSubmitted: () {
+                  if (_recovery) {
+                    _submit();
+                  } else {
+                    _passwordFocus.requestFocus();
+                  }
+                },
+              ),
+
+            // Premier champ de mot de passe.
+            if (!_recovery) ...[
+              if (!_newPassword) const SizedBox(height: 21),
+
+              AuthField(
+                label: _newPassword ? 'Nouveau mot de passe' : 'Mot de passe',
+
+                hint: _newPassword
+                    ? 'Votre nouveau mot de passe'
+                    : _signUp
+                    ? 'Choisissez un mot de passe'
+                    : 'Votre mot de passe',
+
+                controller: _password,
+                focusNode: _passwordFocus,
+
+                password: true,
+                visible: _passwordVisible,
+                lastField: !_newPassword,
+
+                validator: _validatePassword,
+
+                onSubmitted: () {
+                  if (_newPassword) {
+                    _confirmationFocus.requestFocus();
+                  } else {
+                    _submit();
+                  }
+                },
+
+                onToggle: () {
+                  setState(() {
+                    _passwordVisible = !_passwordVisible;
+                  });
+                },
+              ),
+            ],
+
+            // Deuxième saisie uniquement en récupération.
+            if (_newPassword) ...[
+              const SizedBox(height: 21),
+
+              AuthField(
+                label: 'Confirmer le mot de passe',
+                hint: 'Saisissez-le à nouveau',
+
+                controller: _confirmation,
+                focusNode: _confirmationFocus,
+
+                password: true,
+                visible: _confirmationVisible,
+                lastField: true,
+
+                validator: _validateConfirmation,
+                onSubmitted: _submit,
+
+                onToggle: () {
+                  setState(() {
+                    _confirmationVisible = !_confirmationVisible;
+                  });
+                },
+              ),
+            ],
+
+            // Accès à la récupération du compte.
+            if (_signIn) ...[
+              const SizedBox(height: 4),
+
+              Align(
+                alignment: Alignment.centerRight,
+
+                child: TextButton(
+                  onPressed: () {
+                    _navigate(AuthMode.recovery);
+                  },
+
+                  style: TextButton.styleFrom(
+                    foregroundColor: link,
+                    padding: EdgeInsets.zero,
+
+                    textStyle: const TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 14.35,
+                      fontWeight: FontWeight(635),
+                      letterSpacing: -0.23,
+                    ),
+                  ),
+
+                  child: const Text('Mot de passe oublié ?'),
+                ),
+              ),
+
+              const SizedBox(height: 15),
+            ] else
+              SizedBox(
+                height: _recovery
+                    ? 17
+                    : _newPassword
+                    ? 20
+                    : 23,
+              ),
+
+            RoLeapPrimaryButton(label: _action, onPressed: _submit),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ==========================================================
+  // 11. VUE 05 — VÉRIFICATION DES E-MAILS
+  // ==========================================================
+
+  Widget _buildInbox(Color main, Color secondary, Color link) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+
+      children: [
+        AuthEmailCard(
+          email: _email.text,
+
+          // La vue précédente conserve l'adresse saisie.
+          onEdit: _goBack,
+        ),
+
+        const SizedBox(height: 35),
+
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24),
+
+          child: Text(
+            'Vous ne trouvez pas le message ?',
+            textAlign: TextAlign.center,
+
+            style: TextStyle(
+              color: main,
+              fontWeight: const FontWeight(635),
+              fontSize: 15.3,
+              letterSpacing: -0.22,
+            ),
+          ),
+        ),
+
+        const SizedBox(height: 6),
+
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24),
+
+          child: Text(
+            'Pensez à vérifier vos courriers indésirables.',
+            textAlign: TextAlign.center,
+
+            style: TextStyle(
+              color: secondary,
+              fontSize: 14.45,
+              fontWeight: const FontWeight(470),
+              letterSpacing: -0.22,
+            ),
+          ),
+        ),
+
+        const SizedBox(height: 57),
+
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24),
+
+          child: RoLeapPrimaryButton(
+            label: 'Retour à la connexion',
+
+            onPressed: () {
+              _navigate(AuthMode.signIn);
+            },
+          ),
+        ),
+
+        const SizedBox(height: 19),
+
+        Center(
+          child: TextButton(
+            onPressed: () {
+              // Aucun envoi réel pendant le développement.
+              _showMessage('Simulation locale. Aucun e-mail envoyé.');
+            },
+
+            style: TextButton.styleFrom(foregroundColor: link),
+
+            child: const Text('Renvoyer le lien'),
+          ),
+        ),
+
+        // ----------------------------------------------------
+        // OUTIL TEMPORAIRE DE DÉVELOPPEMENT
+        // ----------------------------------------------------
+        //
+        // Permet de tester la suite sans exposer de lien réel,
+        // sans clé API et sans service de messagerie.
+        //
+        // Ce contrôle disparaît hors du mode debug.
+        if (kDebugMode)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
+
+            child: Column(
+              children: [
+                Text(
+                  'Aperçu local · Aucun e-mail envoyé',
+                  textAlign: TextAlign.center,
+
+                  style: TextStyle(fontSize: 12, color: secondary),
+                ),
+
+                const SizedBox(height: 10),
+
+                OutlinedButton(
+                  onPressed: () {
+                    _navigate(AuthMode.newPassword);
+                  },
+
+                  child: const Text(
+                    'Simuler l’ouverture du lien',
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  // ==========================================================
+  // 12. PIED DES ÉCRANS DE COMPTE
   // ==========================================================
 
   Widget _buildAccountFooter(Color secondary, Color link) {
@@ -635,7 +952,6 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
 
       child: Column(
         children: [
-          // Wrap évite les débordements avec les grandes polices.
           Wrap(
             alignment: WrapAlignment.center,
             crossAxisAlignment: WrapCrossAlignment.center,
@@ -659,7 +975,6 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
 
                 style: TextButton.styleFrom(
                   foregroundColor: link,
-
                   padding: const EdgeInsets.symmetric(horizontal: 8),
 
                   textStyle: const TextStyle(
@@ -696,7 +1011,7 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
   }
 
   // ==========================================================
-  // 9. PIED DE L'ÉCRAN DE RÉCUPÉRATION
+  // 13. PIED DE LA VUE MOT DE PASSE OUBLIÉ
   // ==========================================================
 
   Widget _buildRecoveryFooter(Color main, Color secondary, Color link) {
@@ -734,21 +1049,45 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
           const SizedBox(height: 54),
 
           TextButton(
-            onPressed: _goBack,
+            onPressed: () {
+              _navigate(AuthMode.signIn);
+            },
 
-            style: TextButton.styleFrom(
-              foregroundColor: link,
-
-              textStyle: const TextStyle(
-                fontFamily: 'Inter',
-                fontSize: 15.5,
-                fontWeight: FontWeight(650),
-                letterSpacing: -0.22,
-              ),
-            ),
+            style: TextButton.styleFrom(foregroundColor: link),
 
             child: const Text('Retour à la connexion'),
           ),
+        ],
+      ),
+    );
+  }
+
+  // ==========================================================
+  // 14. PIED DE LA VUE NOUVEAU MOT DE PASSE
+  // ==========================================================
+
+  Widget _buildPasswordFooter(Color link) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 37),
+
+      child: Column(
+        children: [
+          TextButton(
+            onPressed: () {
+              _navigate(AuthMode.signIn);
+            },
+
+            style: TextButton.styleFrom(foregroundColor: link),
+
+            child: const Text('Retour à la connexion'),
+          ),
+
+          if (kDebugMode)
+            const Text(
+              'Simulation locale · Utilisez des données fictives',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 12),
+            ),
         ],
       ),
     );

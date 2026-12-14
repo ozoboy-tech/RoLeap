@@ -99,22 +99,30 @@ class _GooglePainter extends CustomPainter {
 }
 
 /// ============================================================
-/// ILLUSTRATION DE RÉCUPÉRATION
 /// ============================================================
-///
-/// Lot 02, vue 04.
-/// Le médaillon, les orbites et la clé sont dessinés par Flutter.
+/// ILLUSTRATIONS DU PARCOURS DE RÉCUPÉRATION
+/// ============================================================
 
+/// Chaque symbole correspond à une vue des maquettes.
+enum RecoverySymbol { key, email, lock }
+
+/// Illustration partagée entre les vues 04, 05 et 06.
+///
+/// Les orbites, les étoiles et le médaillon sont communs.
+/// Seul le symbole central change.
 class AuthRecoveryArtwork extends StatelessWidget {
-  const AuthRecoveryArtwork({super.key});
+  const AuthRecoveryArtwork({super.key, this.symbol = RecoverySymbol.key});
+
+  final RecoverySymbol symbol;
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final dark = Theme.of(context).brightness == Brightness.dark;
 
     return ExcludeSemantics(
       child: SizedBox(
         height: 210,
+
         child: Center(
           child: FittedBox(
             fit: BoxFit.scaleDown,
@@ -123,7 +131,11 @@ class AuthRecoveryArtwork extends StatelessWidget {
               width: 310,
               height: 210,
 
-              child: CustomPaint(painter: _RecoveryPainter(isDark)),
+              child: RepaintBoundary(
+                child: CustomPaint(
+                  painter: _RecoveryPainter(isDark: dark, symbol: symbol),
+                ),
+              ),
             ),
           ),
         ),
@@ -133,39 +145,42 @@ class AuthRecoveryArtwork extends StatelessWidget {
 }
 
 class _RecoveryPainter extends CustomPainter {
-  const _RecoveryPainter(this.isDark);
+  const _RecoveryPainter({required this.isDark, required this.symbol});
 
   final bool isDark;
+  final RecoverySymbol symbol;
 
   @override
   void paint(Canvas canvas, Size size) {
-    // Placer l'origine au centre de l'illustration.
+    canvas.save();
+
+    // Placer le centre du repère au milieu de l'illustration.
     canvas.translate(size.width / 2, size.height / 2);
 
     const center = Offset.zero;
 
-    // --------------------------------------------------------
-    // 1. Halo lumineux
-    // --------------------------------------------------------
+    // ========================================================
+    // 1. HALO LUMINEUX
+    // ========================================================
 
-    final haloRect = Rect.fromCenter(center: center, width: 300, height: 205);
+    final halo = Rect.fromCenter(center: center, width: 300, height: 205);
 
     canvas.drawOval(
-      haloRect,
+      halo,
       Paint()
         ..shader = RadialGradient(
           colors: [
             const Color(0xFF99A9FF).withValues(alpha: isDark ? 0.19 : 0.30),
             const Color(0x0099A9FF),
           ],
-        ).createShader(haloRect),
+        ).createShader(halo),
     );
 
-    // --------------------------------------------------------
-    // 2. Orbites décoratives
-    // --------------------------------------------------------
+    // ========================================================
+    // 2. ORBITES
+    // ========================================================
 
-    void drawOrbit(double angle, double width, double height, Color color) {
+    void orbit(double angle, double width, double height, Color color) {
       canvas.save();
 
       canvas.rotate(angle * math.pi / 180);
@@ -173,31 +188,31 @@ class _RecoveryPainter extends CustomPainter {
       canvas.drawOval(
         Rect.fromCenter(center: center, width: width, height: height),
         Paint()
+          ..color = color
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.1
-          ..color = color,
+          ..strokeWidth = 1.1,
       );
 
       canvas.restore();
     }
 
-    drawOrbit(
+    orbit(
       -20,
       208,
       94,
       isDark ? const Color(0x96A3ACFF) : const Color(0x968F8AF3),
     );
 
-    drawOrbit(
+    orbit(
       21,
       224,
       90,
       isDark ? const Color(0x80C4C7FF) : const Color(0x80ACA5F2),
     );
 
-    // --------------------------------------------------------
-    // 3. Médaillon extérieur
-    // --------------------------------------------------------
+    // ========================================================
+    // 3. MÉDAILLON EXTÉRIEUR
+    // ========================================================
 
     final outer = Path()..addOval(Rect.fromCircle(center: center, radius: 69));
 
@@ -219,11 +234,11 @@ class _RecoveryPainter extends CustomPainter {
         ..color = Colors.white.withValues(alpha: isDark ? 0.22 : 0.85),
     );
 
-    // --------------------------------------------------------
-    // 4. Cœur indigo
-    // --------------------------------------------------------
+    // ========================================================
+    // 4. CŒUR INDIGO
+    // ========================================================
 
-    final jewelRect = Rect.fromCircle(center: center, radius: 54);
+    final jewel = Rect.fromCircle(center: center, radius: 54);
 
     canvas.drawCircle(
       center,
@@ -232,11 +247,12 @@ class _RecoveryPainter extends CustomPainter {
         ..shader = const LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment(0.8, 0.84),
+
           colors: [Color(0xFF6860F6), Color(0xFF5248D8), Color(0xFF2D2A95)],
-        ).createShader(jewelRect),
+        ).createShader(jewel),
     );
 
-    // Reflet supérieur discret.
+    // Reflet supérieur du médaillon.
     final reflection = Rect.fromCenter(
       center: const Offset(0, -19),
       width: 82,
@@ -253,50 +269,144 @@ class _RecoveryPainter extends CustomPainter {
         ).createShader(reflection),
     );
 
-    // --------------------------------------------------------
-    // 5. Clé blanche issue du SVG original
-    // --------------------------------------------------------
+    // ========================================================
+    // 5. SYMBOLE CENTRAL
+    // ========================================================
 
-    final keyPath = Path()
-      ..moveTo(-3, -3)
-      ..arcToPoint(
-        const Offset(4, 5),
-        radius: const Radius.circular(14),
-        largeArc: true,
-        clockwise: true,
-      )
-      ..lineTo(-12, 21)
-      ..lineTo(-21, 21)
-      ..lineTo(-21, 13)
-      ..lineTo(-16, 8)
-      ..lineTo(-11, 8)
-      ..lineTo(-11, 3)
-      ..lineTo(-8, 3)
-      ..close();
+    final stroke = Paint()
+      ..color = Colors.white
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 3.5
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
 
-    canvas.drawPath(
-      keyPath,
-      Paint()
-        ..color = Colors.white
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 3.5
-        ..strokeCap = StrokeCap.round
-        ..strokeJoin = StrokeJoin.round,
-    );
+    switch (symbol) {
+      // Vue 04 — Mot de passe oublié.
+      case RecoverySymbol.key:
+        final keyPath = Path()
+          ..moveTo(-3, -3)
+          ..arcToPoint(
+            const Offset(4, 5),
+            radius: const Radius.circular(14),
+            largeArc: true,
+            clockwise: true,
+          )
+          ..lineTo(-12, 21)
+          ..lineTo(-21, 21)
+          ..lineTo(-21, 13)
+          ..lineTo(-16, 8)
+          ..lineTo(-11, 8)
+          ..lineTo(-11, 3)
+          ..lineTo(-8, 3)
+          ..close();
 
-    canvas.drawCircle(const Offset(12, -11), 3, Paint()..color = Colors.white);
+        canvas.drawPath(keyPath, stroke);
 
-    // --------------------------------------------------------
-    // 6. Petites étoiles fixes
-    // --------------------------------------------------------
+        canvas.drawCircle(
+          const Offset(12, -11),
+          3,
+          Paint()..color = Colors.white,
+        );
 
-    void drawStar(double x, double y, double scale) {
+        break;
+
+      // Vue 05 — Vérification des e-mails.
+      case RecoverySymbol.email:
+        canvas.save();
+
+        canvas.translate(-26, -25);
+        canvas.scale(52 / 24);
+
+        final envelope = Path()
+          ..moveTo(4, 5)
+          ..lineTo(20, 5)
+          ..quadraticBezierTo(22, 5, 22, 7)
+          ..lineTo(22, 17)
+          ..quadraticBezierTo(22, 19, 20, 19)
+          ..lineTo(4, 19)
+          ..quadraticBezierTo(2, 19, 2, 17)
+          ..lineTo(2, 7)
+          ..quadraticBezierTo(2, 5, 4, 5)
+          ..close()
+          ..moveTo(3, 6)
+          ..lineTo(10.6, 12)
+          ..quadraticBezierTo(12, 13, 13.4, 12)
+          ..lineTo(21, 6);
+
+        canvas.drawPath(envelope, stroke..strokeWidth = 1.55);
+
+        canvas.restore();
+
+        // Petite coche verte de la maquette.
+        const badge = Offset(42, 36);
+
+        canvas.drawCircle(badge, 18, Paint()..color = const Color(0xFF107D62));
+
+        canvas.drawCircle(
+          badge,
+          18,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.4
+            ..color = Colors.white.withValues(alpha: isDark ? 0.35 : 0.95),
+        );
+
+        final check = Path()
+          ..moveTo(35, 36)
+          ..lineTo(39.5, 40.5)
+          ..lineTo(49, 31);
+
+        canvas.drawPath(check, stroke..strokeWidth = 2.2);
+
+        break;
+
+      // Vue 06 — Nouveau mot de passe.
+      case RecoverySymbol.lock:
+        canvas.save();
+
+        canvas.translate(-25.5, -25.5);
+        canvas.scale(2.125);
+
+        final lock = Path()
+          ..moveTo(6, 10)
+          ..lineTo(18, 10)
+          ..quadraticBezierTo(20, 10, 20, 12)
+          ..lineTo(20, 19)
+          ..quadraticBezierTo(20, 21, 18, 21)
+          ..lineTo(6, 21)
+          ..quadraticBezierTo(4, 21, 4, 19)
+          ..lineTo(4, 12)
+          ..quadraticBezierTo(4, 10, 6, 10)
+          ..close()
+          ..moveTo(7.2, 10)
+          ..lineTo(7.2, 7)
+          ..arcToPoint(
+            const Offset(16.8, 7),
+            radius: const Radius.circular(4.8),
+            clockwise: true,
+          )
+          ..lineTo(16.8, 10)
+          ..moveTo(12, 14)
+          ..lineTo(12, 17);
+
+        canvas.drawPath(lock, stroke..strokeWidth = 1.65);
+
+        canvas.restore();
+
+        break;
+    }
+
+    // ========================================================
+    // 6. ÉTOILES DÉCORATIVES
+    // ========================================================
+
+    void star(double x, double y, double scale) {
       canvas.save();
 
       canvas.translate(x, y);
       canvas.scale(scale);
 
-      final star = Path()
+      final path = Path()
         ..moveTo(0, -10)
         ..quadraticBezierTo(1, -1, 10, 0)
         ..quadraticBezierTo(1, 1, 0, 10)
@@ -305,23 +415,26 @@ class _RecoveryPainter extends CustomPainter {
         ..close();
 
       canvas.drawPath(
-        star,
+        path,
         Paint()
-          ..color = isDark ? const Color(0xFFB8BEFF) : const Color(0xFF4F46E5),
+          ..color = isDark ? const Color(0xFFB8BEFF) : const Color(0xFF463CCF),
       );
 
       canvas.restore();
     }
 
-    drawStar(-80, -41, 0.8);
-    drawStar(-91, -31, 0.38);
-    drawStar(84, 24, 0.7);
-    drawStar(93, 16, 0.34);
+    star(-80, -41, 0.8);
+    star(-91, -31, 0.38);
+    star(84, 24, 0.7);
+    star(93, 16, 0.34);
+
+    canvas.restore();
   }
 
-  // Redessiner uniquement lorsque le thème change.
+  // Aucun dessin inutile tant que le thème
+  // et le symbole restent identiques.
   @override
   bool shouldRepaint(_RecoveryPainter oldDelegate) {
-    return oldDelegate.isDark != isDark;
+    return oldDelegate.isDark != isDark || oldDelegate.symbol != symbol;
   }
 }

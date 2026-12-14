@@ -1,0 +1,80 @@
+name: roleap
+description: "RoLeap - Votre recherche d'emploi, enfin organisée."
+
+publish_to: 'none'
+version: 0.1.0+1
+
+# Version minimale de Dart utilisée par le projet.
+environment:
+  sdk: ^3.14.3
+
+# ==============================================================
+# DÉPENDANCES DE L'APPLICATION
+# ==============================================================
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  # Composants Material Design de Flutter.
+  material_ui: ^1.1.0
+
+# ==============================================================
+# OUTILS DE DÉVELOPPEMENT ET DE TEST
+# ==============================================================
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+  # Vérification de la qualité du code Dart.
+  flutter_lints: ^6.0.0
+
+# ==============================================================
+# CONFIGURATION FLUTTER
+# ==============================================================
+
+flutter:
+
+  # Activer les icônes Material Design.
+  uses-material-design: true
+
+  # ============================================================
+  # RESSOURCES GRAPHIQUES
+  # ============================================================
+
+  assets:
+
+    # Logos officiels de RoLeap en mode clair et sombre.
+    # Flutter sélectionne automatiquement les variantes
+    # 2.0x, 3.0x et 4.0x selon la densité de l'écran.
+    - assets/roleap/
+
+    # Licences officielles des polices embarquées.
+    - assets/fonts/Inter-OFL.txt
+    - assets/fonts/SpaceGrotesk-OFL.txt
+
+  # ============================================================
+  # TYPOGRAPHIE OFFICIELLE DE ROLEAP
+  # ============================================================
+
+  fonts:
+
+    # Inter
+    # Utilisée pour les paragraphes, boutons, champs de saisie,
+    # descriptions et informations secondaires.
+    #
+    # Cette police variable contient plusieurs graisses
+    # dans un seul fichier.
+
+    - family: Inter
+      fonts:
+        - asset: assets/fonts/Inter.ttf
+
+    # Space Grotesk
+    # Utilisée pour les grands titres, les titres de sections
+    # et les éléments typographiques distinctifs de RoLeap.
+
+    - family: SpaceGrotesk
+      fonts:
+        - asset: assets/fonts/SpaceGrotesk.ttf

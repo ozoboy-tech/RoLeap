@@ -1,0 +1,111 @@
+# ============================================================
+# ROLEAP — FICHIERS LOCAUX ET TEMPORAIRES
+# ============================================================
+
+*.class
+*.log
+*.pyc
+*.swp
+*.tmp
+*.bak
+.DS_Store
+Thumbs.db
+.atom/
+.build/
+.buildlog/
+.history/
+.svn/
+.swiftpm/
+migrate_working_dir/
+
+# ============================================================
+# ANDROID STUDIO ET ÉDITEURS
+# ============================================================
+
+*.iml
+*.ipr
+*.iws
+.idea/
+.vscode/
+
+# ============================================================
+# FLUTTER ET DART
+# ============================================================
+
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.pub-cache/
+.pub/
+build/
+coverage/
+.widget_preview/
+
+**/doc/api/
+**/ios/Flutter/.last_build_id
+
+app.*.symbols
+app.*.map.json
+
+# ============================================================
+# ANDROID
+# ============================================================
+
+.gradle/
+local.properties
+android/app/debug/
+android/app/profile/
+android/app/release/
+
+*.apk
+*.aab
+
+# ============================================================
+# IOS
+# ============================================================
+
+Pods/
+DerivedData/
+*.ipa
+*.xcarchive
+*.mobileprovision
+
+# ============================================================
+# SECRETS ET CONFIGURATIONS PRIVÉES
+# ============================================================
+
+.env
+.env.*
+!.env.example
+
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+*.p8
+
+key.properties
+secrets.properties
+secrets/
+credentials/
+credentials.json
+service-account*.json
+
+# Configurations à gérer séparément lors des intégrations.
+google-services.json
+GoogleService-Info.plist
+firebase_options.dart
+
+# ============================================================
+# ARCHIVES ET DISQUES VIRTUELS
+# ============================================================
+
+*.zip
+*.rar
+*.7z
+*.qcow2
+*.img
+*.vhdx
+*.hprof

@@ -4,17 +4,17 @@ import 'package:material_ui/material_ui.dart';
 import 'app/config/supabase_config.dart';
 import 'app/theme/roleap_theme.dart';
 import 'core/supabase/roleap_supabase.dart';
-import 'main.dart' show RoLeapApp;
+import 'main.dart' as application;
 import 'shared/widgets/roleap_background.dart';
 import 'shared/widgets/roleap_primary_button.dart';
 
 /// Point d'entrée réservé aux vérifications Supabase.
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
   // Aucune exposition du diagnostic dans une version distribuée.
   if (!kDebugMode) {
-    runApp(const RoLeapApp());
+    await application.main();
     return;
   }
 
@@ -71,13 +71,21 @@ class _SupabaseDiagnosticScreenState extends State<SupabaseDiagnosticScreen> {
   @override
   void initState() {
     super.initState();
+    _readConfig();
+  }
 
+  Future<void> _readConfig() async {
     // Lire uniquement la configuration locale.
     // Aucun contact réseau pendant l'ouverture de l'écran.
     try {
-      _config = SupabaseConfig.fromEnvironment();
+      final config = await SupabaseConfig.load();
+      if (mounted) setState(() => _config = config);
     } on FormatException catch (error) {
-      _error = error.message;
+      if (mounted) setState(() => _error = error.message);
+    } catch (_) {
+      if (mounted) {
+        setState(() => _error = 'Configuration de lancement indisponible.');
+      }
     }
   }
 

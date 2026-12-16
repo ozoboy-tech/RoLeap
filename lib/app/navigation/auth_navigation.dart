@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:material_ui/material_ui.dart';
 
 import '../../features/auth/presentation/auth_screen.dart';
@@ -12,8 +11,12 @@ abstract final class AuthNavigation {
     _open(context, AuthMode.signUp);
   }
 
-  static void openSignIn(BuildContext context) {
-    _open(context, AuthMode.signIn);
+  static void openSignIn(
+    BuildContext context, {
+    String email = '',
+    AuthNotice? notice,
+  }) {
+    _open(context, AuthMode.signIn, email: email, notice: notice);
   }
 
   static void _open(
@@ -27,17 +30,8 @@ abstract final class AuthNavigation {
       return;
     }
 
-    // Les écrans qui simulent l'utilisation d'un lien
-    // de récupération restent limités au développement.
-    //
-    // Une future intégration devra vérifier le véritable lien
-    // et la session de récupération avant d'autoriser la suite.
-    if (!kDebugMode &&
-        (mode == AuthMode.inbox ||
-            mode == AuthMode.newPassword ||
-            notice != null)) {
-      return;
-    }
+    // La vue 06 est exclusivement la racine d'une session de récupération.
+    if (mode == AuthMode.newPassword) return;
 
     final navigator = Navigator.of(context);
 
@@ -49,6 +43,8 @@ abstract final class AuthNavigation {
       AuthMode.signIn => '/auth/sign-in',
       AuthMode.recovery => '/auth/recovery',
       AuthMode.inbox => '/auth/check-email',
+      AuthMode.confirmEmail => '/auth/confirm-email',
+      AuthMode.unconfirmed => '/auth/confirm-required',
       AuthMode.newPassword => '/auth/new-password',
     };
 

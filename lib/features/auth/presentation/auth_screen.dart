@@ -1,10 +1,13 @@
-import 'package:flutter/foundation.dart' show kDebugMode;
+import 'dart:async';
+
 import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:material_ui/material_ui.dart';
 
 import '../../../shared/widgets/roleap_background.dart';
 import '../../../shared/widgets/roleap_primary_button.dart';
 
+import '../domain/auth_service.dart';
+import 'auth_controller.dart';
 import 'widgets/auth_artwork.dart';
 import 'widgets/auth_components.dart';
 import 'widgets/auth_feedback.dart';
@@ -14,7 +17,15 @@ import 'widgets/auth_feedback.dart';
 export 'widgets/auth_feedback.dart' show AuthNotice;
 
 /// Les différentes étapes du parcours Accès.
-enum AuthMode { signUp, signIn, recovery, inbox, newPassword }
+enum AuthMode {
+  signUp,
+  signIn,
+  recovery,
+  inbox,
+  confirmEmail,
+  unconfirmed,
+  newPassword,
+}
 
 /// Écran partagé du module Accès.
 ///
@@ -69,7 +80,23 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
 
   bool get _recovery => widget.mode == AuthMode.recovery;
 
-  bool get _inbox => widget.mode == AuthMode.inbox;
+  bool get _registration =>
+      widget.mode == AuthMode.confirmEmail ||
+      widget.mode == AuthMode.unconfirmed;
+  bool get _inbox => widget.mode == AuthMode.inbox || _registration;
+
+  Timer? _clock;
+  int _remaining = 0;
+
+  // Le serveur applique également sa propre limite, même après redémarrage.
+  void _startCooldown() {
+    _clock?.cancel();
+    _remaining = 60;
+    _clock = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted || _remaining <= 1) timer.cancel();
+      if (mounted) setState(() => _remaining--);
+    });
+  }
 
   bool get _newPassword => widget.mode == AuthMode.newPassword;
 
@@ -81,6 +108,7 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
 
     _email = TextEditingController(text: widget.initialEmail);
 
+    if (_inbox && widget.mode != AuthMode.unconfirmed) _startCooldown();
     WidgetsBinding.instance.addObserver(this);
   }
 
@@ -106,6 +134,7 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _clock?.cancel();
     WidgetsBinding.instance.removeObserver(this);
 
     _email.dispose();
@@ -132,7 +161,7 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
 
     final pattern = RegExp(r'^[^@\s]+@[^@\s.]+(?:\.[^@\s.]+)+$');
 
-    if (!pattern.hasMatch(email)) {
+    if (email.length > 254 || !pattern.hasMatch(email)) {
       return 'Vérifiez le format de votre adresse e-mail.';
     }
 
@@ -150,8 +179,10 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
           : 'Saisissez votre mot de passe.';
     }
 
-    // La politique définitive sera définie lors
-    // du raccordement au service d'authentification.
+    // Ne pas bloquer les anciens mots de passe pendant la connexion.
+    if (!_signIn && value.runes.length < 8) {
+      return 'Utilisez au moins 8 caractères.';
+    }
     return null;
   }
 
@@ -219,20 +250,26 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
 
     _clearPasswords();
 
-    Navigator.of(context).maybePop();
+    if (_newPassword) {
+      unawaited(AuthScope.of(context).logout());
+    } else {
+      Navigator.of(context).maybePop();
+    }
   }
 
   // ==========================================================
   // 5. VALIDATION DE L'ÉTAPE COURANTE
   // ==========================================================
 
-  void _submit() {
+  Future<void> _submit() async {
+    final controller = AuthScope.of(context);
+    if (controller.busy || controller.provider != null) return;
     final valid = _formKey.currentState?.validate() ?? false;
 
     if (!valid) {
       if (!_newPassword && _validateEmail(_email.text) != null) {
         _emailFocus.requestFocus();
-      } else if (_password.text.isEmpty) {
+      } else if (_validatePassword(_password.text) != null) {
         _passwordFocus.requestFocus();
       } else if (_newPassword) {
         _confirmationFocus.requestFocus();
@@ -243,108 +280,82 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
 
     FocusScope.of(context).unfocus();
 
-    // Vue 04 vers vue 05.
-    if (_recovery) {
-      if (kDebugMode) {
-        _navigate(AuthMode.inbox);
-      } else {
-        _showMessage('La récupération de compte est indisponible.');
-      }
-
-      return;
-    }
-
-    // Vue 06 vers vue 07.
-    if (_newPassword) {
-      // Cette simulation sera remplacée par la confirmation
-      // du service de récupération lorsque celui-ci sera intégré.
-      if (kDebugMode) {
-        _navigate(AuthMode.signIn, AuthNotice.passwordChanged);
-      } else {
-        _clearPasswords();
-
-        _showMessage('La modification est indisponible.');
-      }
-
-      return;
-    }
-
-    // Inscription et connexion encore locales.
-    _clearPasswords();
-
-    _showMessage(
-      _signUp
-          ? 'Formulaire valide. La création de compte reste inactive.'
-          : 'Formulaire valide. La connexion reste inactive.',
-    );
-  }
-
-  // ==========================================================
-  // 6. SIMULATION D'ANNULATION GOOGLE ET APPLE
-  // ==========================================================
-
-  Future<void> _previewProvider(bool google) async {
-    if (!kDebugMode) {
-      _showMessage('Ce mode de connexion est indisponible.');
-
-      return;
-    }
-
-    FocusScope.of(context).unfocus();
-
     _hidePasswords();
-
-    final provider = google ? 'Google' : 'Apple';
-
-    // Cette fenêtre appartient à RoLeap.
-    // Elle ne reproduit aucun formulaire d'identification externe.
-    final cancelled = await showDialog<bool>(
-      context: context,
-
-      animationStyle: AnimationStyle.noAnimation,
-
-      builder: (dialogContext) {
-        return AlertDialog(
-          scrollable: true,
-
-          title: Text('Aperçu $provider'),
-
-          content: const Text(
-            'Simulation locale du parcours. '
-            'Aucun service externe ne sera contacté.',
-          ),
-
-          actions: [
-            TextButton(
-              onPressed: () {
-                Navigator.of(dialogContext).pop(false);
-              },
-              child: const Text('Fermer'),
-            ),
-
-            TextButton(
-              onPressed: () {
-                Navigator.of(dialogContext).pop(true);
-              },
-              child: const Text('Simuler l’annulation'),
-            ),
-          ],
-        );
-      },
-    );
-
-    // L'écran peut avoir été fermé pendant l'attente.
-    if (!mounted || cancelled != true) {
+    if (_newPassword) {
+      await controller.changePassword(_password.text);
       return;
     }
-
-    _navigate(
-      AuthMode.signIn,
-      google ? AuthNotice.googleCancelled : AuthNotice.appleCancelled,
-    );
+    final email = _email.text.trim();
+    final result = _recovery
+        ? await controller.sendLink(email)
+        : await controller.submit(email, _password.text, register: _signUp);
+    if (!mounted || controller.page != AccessPage.public) return;
+    switch (result) {
+      case FormResult.checkRecovery:
+        _navigate(AuthMode.inbox);
+      case FormResult.checkRegistration:
+        _navigate(AuthMode.confirmEmail);
+      case FormResult.unconfirmed:
+        _navigate(AuthMode.unconfirmed);
+      case FormResult.done:
+      case null:
+        return;
+    }
   }
 
-  // ==========================================================
+  Future<void> _resend() async {
+    if (_remaining > 0) return;
+    final result = await AuthScope.of(context)
+        .sendLink(_email.text.trim(), registration: _registration);
+    if (!mounted || result == null) return;
+    setState(_startCooldown);
+    // Le serveur accepte aussi une demande pour un compte déjà confirmé.
+    // Ne jamais divulguer si une adresse est inscrite ni promettre la livraison.
+    _showMessage(_registration
+        ? 'Si votre adresse est déjà confirmée, connectez-vous directement.'
+        : 'Demande envoyée. Vérifiez vos e-mails.');
+  }
+
+  // La connexion externe s'ouvre uniquement après un accord explicite.
+  Future<void> _chooseProvider(ProviderChoice provider) async {
+    FocusScope.of(context).unfocus();
+    _clearPasswords();
+    final accepted = await showDialog<bool>(
+      context: context,
+      animationStyle: AnimationStyle.noAnimation,
+      builder: (dialog) => AlertDialog(
+        scrollable: true,
+        title: Text('Connexion avec ${provider.label}'),
+        content: const Text(
+          'Choisissez votre compte habituel. Si votre adresse vérifiée '
+          'correspond à un compte RoLeap, ce moyen de connexion peut '
+          'y être associé. Aucun accès à vos messages n’est demandé.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: const Text('Annuler'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            child: const Text('Continuer'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    if (accepted == true) {
+      await AuthScope.of(context).startProvider(provider);
+    } else {
+      _navigate(
+        AuthMode.signIn,
+        provider == ProviderChoice.google
+            ? AuthNotice.googleCancelled
+            : AuthNotice.appleCancelled,
+      );
+    }
+  }
+
   // 7. TEXTES DES MAQUETTES
   // ==========================================================
 
@@ -353,6 +364,7 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
     AuthMode.signIn => 'Se connecter',
     AuthMode.recovery => 'Mot de passe oublié ?',
     AuthMode.inbox => 'Vérifiez vos e-mails',
+    AuthMode.confirmEmail || AuthMode.unconfirmed => 'Confirmez votre e-mail',
     AuthMode.newPassword => 'Nouveau mot de passe',
   };
 
@@ -368,9 +380,15 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
           'pour recevoir un lien de réinitialisation.',
 
     AuthMode.inbox =>
-      'Si un compte est associé à cette adresse, '
-          'vous recevrez un lien pour choisir '
-          'un nouveau mot de passe.',
+      'Si un compte est associé à cette adresse, ouvrez le dernier lien '
+          'sur ce téléphone pour choisir un nouveau mot de passe.',
+    AuthMode.confirmEmail =>
+      'Pour une première inscription, ouvrez le dernier lien reçu sur ce '
+          'téléphone. Adresse déjà confirmée ? Aucun nouvel e-mail n’est '
+          'nécessaire. Revenez à la connexion.',
+    AuthMode.unconfirmed =>
+      'Votre adresse reste à confirmer. Demandez un nouveau lien '
+          'et ouvrez-le sur ce téléphone.',
 
     AuthMode.newPassword =>
       'Choisissez un nouveau mot de passe '
@@ -381,7 +399,9 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
     AuthMode.signUp => 'Créer mon compte',
     AuthMode.signIn => 'Se connecter',
     AuthMode.recovery => 'Recevoir le lien',
-    AuthMode.inbox => 'Retour à la connexion',
+    AuthMode.inbox ||
+    AuthMode.confirmEmail ||
+    AuthMode.unconfirmed => 'Retour à la connexion',
     AuthMode.newPassword => 'Enregistrer le mot de passe',
   };
 
@@ -401,155 +421,156 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
 
     final link = dark ? const Color(0xFFB9BFFF) : const Color(0xFF483DD6);
 
-    final notice = kDebugMode ? widget.notice : null;
+    final notice = widget.notice;
+    final access = AuthScope.of(context);
 
-    return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
+    return PopScope(
+      canPop: !_newPassword && !access.busy && access.provider == null,
+      onPopInvokedWithResult: (popped, result) {
+        if (popped || access.busy) return;
+        if (access.provider != null) {
+          unawaited(access.cancelProvider());
+        } else if (_newPassword) {
+          unawaited(access.logout());
+        }
+      },
+      child: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
 
-      child: Scaffold(
-        backgroundColor: theme.scaffoldBackgroundColor,
-        resizeToAvoidBottomInset: true,
+        child: Scaffold(
+          backgroundColor: theme.scaffoldBackgroundColor,
+          resizeToAvoidBottomInset: true,
 
-        body: RoLeapBackground(
-          lightOpacity: 0.26,
-          darkOpacity: 0.24,
+          body: RoLeapBackground(
+            lightOpacity: 0.26,
+            darkOpacity: 0.24,
 
-          child: SafeArea(
-            minimum: const EdgeInsets.only(top: 52),
+            child: SafeArea(
+              minimum: const EdgeInsets.only(top: 52),
 
-            child: SingleChildScrollView(
-              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              child: SingleChildScrollView(
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
 
-              padding: const EdgeInsets.only(bottom: 36),
+                padding: const EdgeInsets.only(bottom: 36),
 
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 430),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 430),
 
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
 
-                    children: [
-                      _buildHeader(dark, main),
+                      children: [
+                        _buildHeader(dark, main),
 
-                      // Illustration des vues 04, 05 et 06.
-                      if (!_account) ...[
-                        SizedBox(
-                          height: _inbox
-                              ? 43
-                              : _newPassword
-                              ? 6
-                              : 11,
-                        ),
-
-                        AuthRecoveryArtwork(
-                          symbol: _inbox
-                              ? RecoverySymbol.email
-                              : _newPassword
-                              ? RecoverySymbol.lock
-                              : RecoverySymbol.key,
-                        ),
-
-                        SizedBox(height: _inbox ? 12 : 5),
-                      ] else
-                        const SizedBox(height: 32),
-
-                      // Titre principal.
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 24),
-
-                        child: Semantics(
-                          header: true,
-
-                          child: Text(
-                            _title,
-
-                            textAlign: _account
-                                ? TextAlign.start
-                                : TextAlign.center,
-
-                            style: theme.textTheme.headlineLarge?.copyWith(
-                              fontSize: _account
-                                  ? 33.5
-                                  : _inbox
-                                  ? 32
-                                  : 30.9,
-
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: -1.26,
-                              height: 1.2,
-                              color: main,
-                            ),
-                          ),
-                        ),
-                      ),
-
-                      // Les vues 07 et 08 remplacent
-                      // la description par un bandeau.
-                      if (notice != null) ...[
-                        const SizedBox(height: 13),
-
-                        AuthNoticeBanner(notice: notice),
-
-                        // Empêcher toute confusion pendant
-                        // les essais locaux de récupération.
-                        if (notice == AuthNotice.passwordChanged)
-                          const Padding(
-                            padding: EdgeInsets.only(top: 8),
-                            child: Text(
-                              'Simulation locale · Aucun compte modifié',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(fontSize: 12),
-                            ),
+                        // Illustration des vues 04, 05 et 06.
+                        if (!_account) ...[
+                          SizedBox(
+                            height: _inbox
+                                ? 43
+                                : _newPassword
+                                ? 6
+                                : 11,
                           ),
 
-                        const SizedBox(height: 20),
-                      ] else ...[
-                        SizedBox(height: _account ? 9 : 15),
+                          AuthRecoveryArtwork(
+                            symbol: _inbox
+                                ? RecoverySymbol.email
+                                : _newPassword
+                                ? RecoverySymbol.lock
+                                : RecoverySymbol.key,
+                          ),
 
+                          SizedBox(height: _inbox ? 12 : 5),
+                        ] else
+                          const SizedBox(height: 32),
+
+                        // Titre principal.
                         Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 24),
 
-                          child: Text(
-                            _description,
+                          child: Semantics(
+                            header: true,
 
-                            textAlign: _account
-                                ? TextAlign.start
-                                : TextAlign.center,
+                            child: Text(
+                              _title,
 
-                            style: TextStyle(
-                              fontSize: 15.75,
-                              fontWeight: const FontWeight(475),
-                              letterSpacing: -0.24,
-                              height: 23 / 15.75,
-                              color: secondary,
+                              textAlign: _account
+                                  ? TextAlign.start
+                                  : TextAlign.center,
+
+                              style: theme.textTheme.headlineLarge?.copyWith(
+                                fontSize: _account
+                                    ? 33.5
+                                    : _inbox
+                                    ? 32
+                                    : 30.9,
+
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: -1.26,
+                                height: 1.2,
+                                color: main,
+                              ),
                             ),
                           ),
                         ),
 
-                        SizedBox(
-                          height: _signUp
-                              ? 32
-                              : _signIn
-                              ? 21
-                              : 36,
-                        ),
-                      ],
+                        // Les vues 07 et 08 remplacent
+                        // la description par un bandeau.
+                        if (notice != null) ...[
+                          const SizedBox(height: 13),
 
-                      // Sélection du contenu courant.
-                      if (_inbox)
-                        _buildInbox(main, secondary, link)
-                      else ...[
-                        _buildForm(link),
+                          AuthNoticeBanner(notice: notice),
 
-                        if (_account)
-                          _buildAccountFooter(secondary, link)
-                        else if (_recovery)
-                          _buildRecoveryFooter(main, secondary, link)
-                        else
-                          _buildPasswordFooter(link),
+                          const SizedBox(height: 20),
+                        ] else ...[
+                          SizedBox(height: _account ? 9 : 15),
+
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 24),
+
+                            child: Text(
+                              _description,
+
+                              textAlign: _account
+                                  ? TextAlign.start
+                                  : TextAlign.center,
+
+                              style: TextStyle(
+                                fontSize: 15.75,
+                                fontWeight: const FontWeight(475),
+                                letterSpacing: -0.24,
+                                height: 23 / 15.75,
+                                color: secondary,
+                              ),
+                            ),
+                          ),
+
+                          SizedBox(
+                            height: _signUp
+                                ? 32
+                                : _signIn
+                                ? 21
+                                : 36,
+                          ),
+                        ],
+
+                        // Sélection du contenu courant.
+                        if (_inbox)
+                          _buildInbox(main, secondary, link)
+                        else ...[
+                          _buildForm(link),
+
+                          if (_account)
+                            _buildAccountFooter(secondary, link)
+                          else if (_recovery)
+                            _buildRecoveryFooter(main, secondary, link)
+                          else
+                            _buildPasswordFooter(link),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
                 ),
               ),
@@ -673,14 +694,16 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
             if (_account) ...[
               AuthProviderButton(
                 google: true,
-                onPressed: () => _previewProvider(true),
+                onPressed: () => _chooseProvider(ProviderChoice.google),
               ),
 
               const SizedBox(height: 12),
 
               AuthProviderButton(
                 google: false,
-                onPressed: () => _previewProvider(false),
+                onPressed: AuthScope.of(context).appleEnabled
+                    ? () => _chooseProvider(ProviderChoice.apple)
+                    : null,
               ),
 
               const SizedBox(height: 24),
@@ -891,53 +914,17 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
 
         Center(
           child: TextButton(
-            onPressed: () {
-              // Aucun envoi réel pendant le développement.
-              _showMessage('Simulation locale. Aucun e-mail envoyé.');
-            },
+            onPressed: _remaining > 0 ? null : _resend,
 
             style: TextButton.styleFrom(foregroundColor: link),
 
-            child: const Text('Renvoyer le lien'),
-          ),
-        ),
-
-        // ----------------------------------------------------
-        // OUTIL TEMPORAIRE DE DÉVELOPPEMENT
-        // ----------------------------------------------------
-        //
-        // Permet de tester la suite sans exposer de lien réel,
-        // sans clé API et sans service de messagerie.
-        //
-        // Ce contrôle disparaît hors du mode debug.
-        if (kDebugMode)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
-
-            child: Column(
-              children: [
-                Text(
-                  'Aperçu local · Aucun e-mail envoyé',
-                  textAlign: TextAlign.center,
-
-                  style: TextStyle(fontSize: 12, color: secondary),
-                ),
-
-                const SizedBox(height: 10),
-
-                OutlinedButton(
-                  onPressed: () {
-                    _navigate(AuthMode.newPassword);
-                  },
-
-                  child: const Text(
-                    'Simuler l’ouverture du lien',
-                    textAlign: TextAlign.center,
-                  ),
-                ),
-              ],
+            child: Text(
+              _remaining == 0
+                  ? 'Renvoyer le lien'
+                  : 'Renvoyer le lien dans $_remaining s',
             ),
           ),
+        ),
       ],
     );
   }
@@ -1069,26 +1056,12 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
   Widget _buildPasswordFooter(Color link) {
     return Padding(
       padding: const EdgeInsets.only(top: 37),
-
-      child: Column(
-        children: [
-          TextButton(
-            onPressed: () {
-              _navigate(AuthMode.signIn);
-            },
-
-            style: TextButton.styleFrom(foregroundColor: link),
-
-            child: const Text('Retour à la connexion'),
-          ),
-
-          if (kDebugMode)
-            const Text(
-              'Simulation locale · Utilisez des données fictives',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 12),
-            ),
-        ],
+      child: Center(
+        child: TextButton(
+          onPressed: _goBack,
+          style: TextButton.styleFrom(foregroundColor: link),
+          child: const Text('Annuler la réinitialisation'),
+        ),
       ),
     );
   }

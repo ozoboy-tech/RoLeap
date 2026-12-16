@@ -3,7 +3,11 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:roleap/main.dart';
 
+import 'support/fake_auth.dart';
+
 void main() {
+  late FakeAuth service;
+  setUp(() => service = FakeAuth());
   // ==========================================================
   // OUTILS COMMUNS AUX TESTS
   // ==========================================================
@@ -21,7 +25,9 @@ void main() {
   }
 
   Future<void> openRecovery(WidgetTester tester) async {
-    await tester.pumpWidget(const RoLeapApp());
+    await tester.pumpWidget(
+      RoLeapApp(service: service, links: service.links.stream),
+    );
     await tester.pumpAndSettle();
 
     await tapText(tester, 'Se connecter');
@@ -63,12 +69,12 @@ void main() {
 
     expect(find.text('correction@example.com'), findsOneWidget);
 
+    expect(find.text('Renvoyer le lien dans 60 s'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 60));
     await tapText(tester, 'Renvoyer le lien');
+    expect(service.sent, 3);
 
-    expect(
-      find.text('Simulation locale. Aucun e-mail envoyé.'),
-      findsOneWidget,
-    );
+    expect(find.text('Demande envoyée. Vérifiez vos e-mails.'), findsOneWidget);
   });
 
   // ==========================================================
@@ -83,7 +89,8 @@ void main() {
 
     await openRecovery(tester);
 
-    await tapText(tester, 'Simuler l’ouverture du lien');
+    service.links.add(FakeAuth.callback);
+    await tester.pumpAndSettle();
 
     expect(find.text('Confirmer le mot de passe'), findsOneWidget);
 
@@ -148,14 +155,19 @@ void main() {
     testWidgets('Annulation $provider sans création de session', (
       tester,
     ) async {
-      await tester.pumpWidget(const RoLeapApp());
+      await tester.pumpWidget(
+        RoLeapApp(service: service, links: service.links.stream),
+      );
       await tester.pumpAndSettle();
 
       await tapText(tester, 'Se connecter');
 
       await tapText(tester, 'Continuer avec $provider');
 
-      await tapText(tester, 'Simuler l’annulation');
+      await tapText(tester, 'Continuer');
+      expect(service.opened?.label, provider);
+      await tapText(tester, 'Annuler la connexion');
+      expect(service.cancellations, 1);
 
       expect(find.text('Connexion avec $provider annulée.'), findsOneWidget);
 

@@ -118,7 +118,7 @@ abstract final class RoLeapSupabase {
     try {
       // Vérifier que le serveur répond réellement
       // avant d'annoncer une connexion réussie.
-      final settings = await _readAuthSettings(config);
+      final settings = await readAuthSettings(config);
 
       // Initialiser ensuite le SDK officiel.
       if (_initializedProject == null) {
@@ -182,7 +182,9 @@ abstract final class RoLeapSupabase {
   // 2. LECTURE DES PARAMÈTRES PUBLICS AUTH
   // ==========================================================
 
-  static Future<SupabaseAuthSettings> _readAuthSettings(
+  // Utilisé également avant l'ouverture du navigateur, pour éviter
+  // de diriger l'utilisateur vers un fournisseur désactivé.
+  static Future<SupabaseAuthSettings> readAuthSettings(
     SupabaseConfig config,
   ) async {
     final client = HttpClient()..connectionTimeout = _timeout;

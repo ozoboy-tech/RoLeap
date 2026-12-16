@@ -1,3 +1,6 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+
 // ============================================================
 // CONFIGURATION DES ENVIRONNEMENTS SUPABASE
 // ============================================================
@@ -5,7 +8,8 @@
 // Cette classe centralise les paramètres nécessaires
 // à l'initialisation du client Supabase.
 //
-// Les valeurs sont fournies lors du lancement de Flutter.
+// Les valeurs sont fournies par Flutter ou par le build Android
+// de développement explicitement autorisé sur ce poste.
 // Elles ne sont pas écrites directement dans le code source.
 
 enum RoLeapEnvironment { development, testing }
@@ -30,6 +34,35 @@ final class SupabaseConfig {
   // ==========================================================
   // 1. LECTURE DE LA CONFIGURATION FOURNIE PAR FLUTTER
   // ==========================================================
+
+  /// Une cible passée à Flutter reste prioritaire, y compris si elle
+  /// est erronée. Une faute dans TEST ne doit jamais ouvrir DEV.
+  static Future<SupabaseConfig> load() async {
+    const explicit =
+        bool.hasEnvironment('ROLEAP_ENV') ||
+        bool.hasEnvironment('SUPABASE_PROJECT_REF') ||
+        bool.hasEnvironment('SUPABASE_PUBLISHABLE_KEY') ||
+        bool.hasEnvironment('ROLEAP_TARGET');
+
+    if (explicit ||
+        !kDebugMode ||
+        kIsWeb ||
+        defaultTargetPlatform != TargetPlatform.android) {
+      return SupabaseConfig.fromEnvironment();
+    }
+
+    // Un lancement Android sans arguments peut utiliser la configuration
+    // locale vérifiée à la compilation. Aucun accès au disque du téléphone.
+    const channel = MethodChannel('roleap/dev-config');
+    final values = await channel.invokeMapMethod<String, String>('read');
+    final target = values?['target'] ?? '';
+    return SupabaseConfig.validate(
+      environment: 'dev',
+      projectRef: target.startsWith('dev:') ? target.substring(4) : '',
+      publishableKey: values?['publishableKey'] ?? '',
+      expectedTarget: target,
+    );
+  }
 
   factory SupabaseConfig.fromEnvironment() {
     // Valeurs provenant du fichier JSON local.

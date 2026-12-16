@@ -3,7 +3,11 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:roleap/main.dart';
 
+import 'support/fake_auth.dart';
+
 void main() {
+  late FakeAuth service;
+  setUp(() => service = FakeAuth());
   // Permet de retrouver un bouton même lorsqu'il se trouve
   // en dehors de la partie visible de l'écran.
   Future<void> tapText(WidgetTester tester, String label) async {
@@ -21,7 +25,9 @@ void main() {
   // ==========================================================
 
   testWidgets('Bienvenue ouvre le formulaire d’inscription', (tester) async {
-    await tester.pumpWidget(const RoLeapApp());
+    await tester.pumpWidget(
+      RoLeapApp(service: service, links: service.links.stream),
+    );
     await tester.pumpAndSettle();
 
     await tapText(tester, 'Créer mon compte');
@@ -39,7 +45,9 @@ void main() {
   // ==========================================================
 
   testWidgets('Les champs obligatoires sont contrôlés', (tester) async {
-    await tester.pumpWidget(const RoLeapApp());
+    await tester.pumpWidget(
+      RoLeapApp(service: service, links: service.links.stream),
+    );
     await tester.pumpAndSettle();
 
     await tapText(tester, 'Créer mon compte');
@@ -57,7 +65,9 @@ void main() {
   // ==========================================================
 
   testWidgets('Une adresse incorrecte est refusée', (tester) async {
-    await tester.pumpWidget(const RoLeapApp());
+    await tester.pumpWidget(
+      RoLeapApp(service: service, links: service.links.stream),
+    );
     await tester.pumpAndSettle();
 
     await tapText(tester, 'Créer mon compte');
@@ -80,7 +90,9 @@ void main() {
   // ==========================================================
 
   testWidgets('La récupération conserve uniquement l’adresse', (tester) async {
-    await tester.pumpWidget(const RoLeapApp());
+    await tester.pumpWidget(
+      RoLeapApp(service: service, links: service.links.stream),
+    );
     await tester.pumpAndSettle();
 
     await tapText(tester, 'Se connecter');

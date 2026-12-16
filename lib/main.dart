@@ -1,50 +1,185 @@
+import 'package:app_links/app_links.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show Supabase;
 
+import 'app/config/supabase_config.dart';
+import 'app/navigation/auth_navigation.dart';
+import 'app/navigation/profile_gate.dart';
 import 'app/theme/roleap_theme.dart';
+import 'features/auth/data/supabase_auth_service.dart';
+import 'features/auth/domain/auth_service.dart';
+import 'features/auth/presentation/access_status_screen.dart';
+import 'features/auth/presentation/auth_controller.dart';
+import 'features/auth/presentation/auth_screen.dart';
 import 'features/auth/presentation/welcome_screen.dart';
+import 'features/opportunities/data/supabase_offer_repository.dart';
+import 'features/opportunities/domain/offer.dart';
+import 'features/profile/data/supabase_profile_repository.dart';
+import 'features/profile/domain/profile.dart';
 
-// ============================================================
-// 1. POINT D'ENTRÉE DE ROLEAP
-// ============================================================
-
-/// Démarrer l'application.
-void main() {
-  runApp(const RoLeapApp());
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final links = AppLinks();
+  AuthService? service;
+  try {
+    service = await SupabaseAuthService.connect(await SupabaseConfig.load());
+  } catch (_) {
+    // Aucun projet de secours ni donnée de configuration dans les journaux.
+  }
+  runApp(
+    RoLeapApp(
+      service: service,
+      offers: service == null
+          ? null
+          : SupabaseOfferRepository(Supabase.instance.client),
+      profiles: service == null
+          ? null
+          : SupabaseProfileRepository(Supabase.instance.client),
+      links: links.uriLinkStream,
+    ),
+  );
 }
 
-// ============================================================
-// 2. APPLICATION PRINCIPALE
-// ============================================================
+class RoLeapApp extends StatefulWidget {
+  const RoLeapApp({
+    super.key,
+    required this.service,
+    this.profiles,
+    this.offers,
+    this.links = const Stream.empty(),
+  });
+  final AuthService? service;
+  final ProfileRepository? profiles;
+  final OfferRepository? offers;
+  final Stream<Uri> links;
 
-/// Configuration générale de RoLeap.
-///
-/// La prévisualisation temporaire de l'étape 14.2
-/// est remplacée par le premier écran du parcours d'accès.
-class RoLeapApp extends StatelessWidget {
-  const RoLeapApp({super.key});
+  @override
+  State<RoLeapApp> createState() => _RoLeapAppState();
+}
+
+class _RoLeapAppState extends State<RoLeapApp> {
+  AuthController? _controller;
+  final _messenger = GlobalKey<ScaffoldMessengerState>();
+  int _lastMessage = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    final service = widget.service;
+    if (service != null) {
+      _controller = AuthController(service, widget.links)
+        ..addListener(_changed);
+    }
+  }
+
+  void _changed() {
+    final access = _controller!;
+    setState(() {});
+    if (access.error == null || _lastMessage == access.messageId) return;
+    _lastMessage = access.messageId;
+    if (access.page == AccessPage.unavailable) return;
+    final message = access.error!.message;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _messenger.currentState
+        ?..removeCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text(message)),
+          snackBarAnimationStyle: AnimationStyle.noAnimation,
+        );
+    });
+  }
+
+  @override
+  void dispose() {
+    _controller?.removeListener(_changed);
+    _controller?.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      // Nom officiel de l'application.
+    final access = _controller;
+    final app = MaterialApp(
       title: 'RoLeap',
-
-      // Masquer le bandeau DEBUG.
+      locale: const Locale('fr'),
+      supportedLocales: const [Locale('fr')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
       debugShowCheckedModeBanner: false,
-
-      // Conserver les deux thèmes validés à l'étape 14.2.
+      scaffoldMessengerKey: _messenger,
       theme: RoLeapTheme.light,
       darkTheme: RoLeapTheme.dark,
-
-      // Suivre automatiquement le thème du téléphone.
       themeMode: ThemeMode.system,
-
-      // Conserver le changement immédiat de thème.
       themeAnimationStyle: AnimationStyle.noAnimation,
-
-      // Premier écran du module Accès.
-      // La gestion des sessions sera intégrée ultérieurement.
-      home: const WelcomeScreen(),
+      // Le changement de clé détruit aussi l'historique du navigateur.
+      navigatorKey: _navigatorKey(access?.revision ?? 0),
+      initialRoute: '/',
+      home: switch (access?.page) {
+        AccessPage.public => _PublicHome(access: access!),
+        AccessPage.connected when widget.profiles != null => ProfileGate(
+          key: ValueKey(access!.revision),
+          access: access,
+          repository: widget.profiles!,
+          offers: widget.offers,
+        ),
+        AccessPage.recovery => AuthScreen(
+          mode: AuthMode.newPassword,
+          onNavigate: (_, _, _) => access!.logout(),
+        ),
+        _ => AccessStatusScreen(controller: access),
+      },
+      builder: (context, child) {
+        if (access == null ||
+            access.page == AccessPage.checking ||
+            access.page == AccessPage.closing) {
+          return child!;
+        }
+        return AccessOverlay(access: access, child: child!);
+      },
     );
+    return access == null ? app : AuthScope(controller: access, child: app);
   }
+
+  int? _revision;
+  GlobalKey<NavigatorState>? _navigator;
+
+  GlobalKey<NavigatorState> _navigatorKey(int revision) {
+    if (_revision != revision) {
+      _revision = revision;
+      _navigator = GlobalKey<NavigatorState>();
+    }
+    return _navigator!;
+  }
+}
+
+/// Après une annulation ou un changement de mot de passe, le bouton
+/// Retour de la connexion retrouve uniquement l'écran Bienvenue.
+class _PublicHome extends StatefulWidget {
+  const _PublicHome({required this.access});
+  final AuthController access;
+
+  @override
+  State<_PublicHome> createState() => _PublicHomeState();
+}
+
+class _PublicHomeState extends State<_PublicHome> {
+  @override
+  void initState() {
+    super.initState();
+    final access = widget.access;
+    if (access.notice != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          AuthNavigation.openSignIn(
+            context,
+            email: access.loginEmail,
+            notice: access.notice,
+          );
+        }
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => const WelcomeScreen();
 }

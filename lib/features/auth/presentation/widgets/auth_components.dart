@@ -64,7 +64,7 @@ class AuthProviderButton extends StatelessWidget {
   });
 
   final bool google;
-  final VoidCallback onPressed;
+  final VoidCallback? onPressed;
 
   @override
   Widget build(BuildContext context) {
@@ -88,6 +88,9 @@ class AuthProviderButton extends StatelessWidget {
 
         backgroundColor: background,
         foregroundColor: foreground,
+        disabledForegroundColor: dark
+            ? const Color(0xFFC9CBE6)
+            : const Color(0xFF545572),
         elevation: 0,
 
         side: BorderSide(
@@ -116,14 +119,20 @@ class AuthProviderButton extends StatelessWidget {
             Icon(
               Icons.apple,
               size: 26,
-              color: dark ? Colors.white : Colors.black,
+              color: onPressed == null
+                  ? null
+                  : (dark ? Colors.white : Colors.black),
             ),
 
           const SizedBox(width: 18),
 
           Flexible(
             child: Text(
-              google ? 'Continuer avec Google' : 'Continuer avec Apple',
+              google
+                  ? 'Continuer avec Google'
+                  : onPressed == null
+                  ? 'Apple indisponible'
+                  : 'Continuer avec Apple',
               textAlign: TextAlign.center,
             ),
           ),

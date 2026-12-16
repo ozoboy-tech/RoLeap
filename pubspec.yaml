@@ -18,7 +18,14 @@ dependencies:
 
   # Composants Material Design de Flutter.
   material_ui: ^1.1.0
+  # Déjà présent dans le verrou. Ouverture explicite des sources publiques.
+  url_launcher: 6.3.3
+
+  # Accès mobile, stockage protégé, liens de confirmation et délais réseau.
   supabase_flutter: 2.18.5
+  flutter_secure_storage: 11.2.0
+  app_links: 7.2.2
+  http: 1.7.0
 
 # ==============================================================
 # OUTILS DE DÉVELOPPEMENT ET DE TEST

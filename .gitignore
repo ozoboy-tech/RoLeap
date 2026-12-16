@@ -26,6 +26,7 @@ migrate_working_dir/
 *.ipr
 *.iws
 .idea/
+.kotlin/
 .vscode/
 
 # ============================================================
@@ -109,3 +110,7 @@ firebase_options.dart
 *.img
 *.vhdx
 *.hprof
+
+# État local de la CLI Supabase, distinct des migrations versionnées.
+supabase/.temp/
+supabase/.branches/

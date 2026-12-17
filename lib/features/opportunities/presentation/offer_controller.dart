@@ -2,12 +2,17 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../../applications/presentation/application_controller.dart';
 import '../domain/offer.dart';
 
 /// Pas de cache persistant. Le contrôleur est détruit avec la session.
 /// Les listes et la fiche consultent toutes la même collection confirmée.
 class OfferController extends ChangeNotifier {
-  OfferController(this.repository, this.account);
+  OfferController(this.repository, this.account, {this.applications}) {
+    applications?.addListener(notifyListeners);
+  }
+  final ApplicationController? applications;
+  bool linked(OfferKey key) => applications?.linked(key) != null;
   final OfferRepository? repository;
   final String account;
   final _items = <OfferKey, SavedOffer>{};
@@ -18,14 +23,17 @@ class OfferController extends ChangeNotifier {
 
   DateTime get now => DateTime.now().toUtc().add(_offset);
   Iterable<Offer> get offers => _items.values
-      .where((e) => e.added != null || !e.offer.ended(now))
+      .where(
+        (e) => e.added != null || !e.offer.ended(now) || linked(e.offer.key),
+      )
       .map((e) => e.offer);
   Iterable<Offer> get catalog =>
       offers.where((o) => !o.personal && !o.ended(now));
   DateTime? favorite(OfferKey key) => _items[key]?.added;
   Offer? find(OfferKey key) {
     final item = _items[key];
-    if (item == null || (item.added == null && item.offer.ended(now))) {
+    if (item == null ||
+        (item.added == null && item.offer.ended(now) && !linked(key))) {
       return null;
     }
     return item.offer;
@@ -127,6 +135,7 @@ class OfferController extends ChangeNotifier {
 
   @override
   void dispose() {
+    applications?.removeListener(notifyListeners);
     _disposed = true;
     _timer?.cancel();
     _items.clear();

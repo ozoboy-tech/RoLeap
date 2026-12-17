@@ -30,7 +30,7 @@ Les tests Flutter couvrent le client Supabase avec un transport en mémoire, la 
 
 Les tests [opportunities.sql](../supabase/tests/opportunities.sql) nécessitent un serveur PostgreSQL jetable sur 127.0.0.1, une base dont le nom commence par test_, les rôles anon et authenticated, les objets Auth simulés et les deux migrations dans l’ordre. Ils contrôlent les permissions réelles, deux comptes, la révocation, le rejeu, les conflits, la pagination, les publications regroupées, les dates divergentes et la clôture. Les données sont annulées en fin de test.
 
-La visibilité des fiches clôturées est coupée immédiatement par les politiques de ligne, sauf pour le détenteur d’un signet. Le retrait du dernier signet d’une fiche clôturée déclenche la suppression. La fonction privée de purge des autres fiches expirées n’est pas planifiée. Avant d’activer les candidatures à l’étape 4, intégrer leurs liens aux règles de visibilité, de retrait et de purge. La collecte, le moteur de recherche et les alertes ont leurs propres étapes.
+À l’étape 3 seule, le signet conditionne l’accès aux fiches clôturées. Une fois la [migration de l’étape 4](test-candidatures.md) appliquée, les dossiers liés, même archivés, conservent également cet accès. Le retrait du dernier signet ne supprime alors la fiche clôturée qu’en l’absence de tout dossier lié. La fonction privée de purge des autres fiches expirées n’est pas planifiée. La collecte, le moteur de recherche et les alertes ont leurs propres étapes.
 
 ### Relecture de l’interface et des animations
 

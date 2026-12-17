@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../shared/widgets/member_widgets.dart';
+import '../../applications/presentation/application_pages.dart';
 import '../../profile/presentation/goals_screen.dart';
 import '../domain/offer.dart';
 import 'offer_controller.dart';
@@ -135,13 +136,20 @@ class OfferDetail extends StatelessWidget {
             SelectableText(item.description!),
           ],
           const SizedBox(height: 18),
+          if (model.applications != null) ...[
+            TrackOfferButton(model, item),
+            const SizedBox(height: 10),
+          ],
           if (item.personal) ...[
             FilledButton.icon(
               onPressed: () => _edit(context, item),
               icon: const Icon(Icons.edit_outlined),
               label: const Text('Modifier mon annonce'),
             ),
-            if (!ended && model.favorite(target) == null && item.end != null)
+            if (!ended &&
+                !model.linked(target) &&
+                model.favorite(target) == null &&
+                item.end != null)
               const Padding(
                 padding: EdgeInsets.only(top: 12),
                 child: Text(

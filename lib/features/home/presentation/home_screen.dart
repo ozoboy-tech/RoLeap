@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../app/theme/roleap_colors.dart';
 import '../../../shared/widgets/member_widgets.dart';
 import '../../../shared/widgets/roleap_primary_button.dart';
+import '../../applications/presentation/application_pages.dart';
 import '../../opportunities/domain/feed.dart';
 import '../../opportunities/presentation/offer_controller.dart';
 import '../../opportunities/presentation/offer_detail.dart';
@@ -186,7 +187,7 @@ class HomeScreen extends StatelessWidget {
     if (choice == Destination.offers) {
       await addOffer(context, offers);
     } else {
-      open(choice);
+      await addApplication(context, offers);
     }
   }
 
@@ -194,6 +195,9 @@ class HomeScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final name = profile.details[Detail.displayName];
+    if (tab == Destination.applications) {
+      return ApplicationList(offers, _MemberNavigation(tab: tab, open: open));
+    }
     if (tab == Destination.offers) {
       return ListenableBuilder(
         listenable: offers,
@@ -255,14 +259,22 @@ class HomeScreen extends StatelessWidget {
       bottom: _MemberNavigation(tab: tab, open: open),
       children: tab == Destination.home
           ? [
-              Heading(
-                name == null ? 'Bienvenue !' : 'Bonjour $name',
-                subtitle: 'Votre recherche est prête à démarrer.',
+              ListenableBuilder(
+                listenable: offers.applications!,
+                builder: (context, _) => Heading(
+                  name == null ? 'Bienvenue !' : 'Bonjour $name',
+                  subtitle: offers.applications!.active.isEmpty
+                      ? 'Votre recherche est prête à démarrer.'
+                      : 'Retrouvez vos démarches en cours.',
+                ),
               ),
               const SizedBox(height: 20),
-              _SearchCard(
-                profile: profile,
-                onTap: () => open(Destination.offers),
+              PriorityCard(
+                offers,
+                _SearchCard(
+                  profile: profile,
+                  onTap: () => open(Destination.offers),
+                ),
               ),
               if (profile.showHelp) ...[
                 const SizedBox(height: 16),
@@ -366,38 +378,14 @@ class HomeScreen extends StatelessWidget {
               ),
               const Heading('Mes candidatures', small: true),
               const SizedBox(height: 12),
-              Panel(
-                onTap: () => open(Destination.applications),
-                child: Padding(
-                  padding: const EdgeInsets.all(22),
-                  child: Column(
-                    children: [
-                      Icon(Icons.inbox_outlined, color: c.primary, size: 29),
-                      const SizedBox(height: 10),
-                      Text(
-                        'Aucune candidature pour le moment',
-                        textAlign: TextAlign.center,
-                        style: theme.textTheme.labelLarge,
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'Vos dossiers apparaîtront ici.',
-                        textAlign: TextAlign.center,
-                        style: theme.textTheme.bodySmall,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
+              ApplicationSummary(offers, () => open(Destination.applications)),
             ]
           : [
               Heading(tab.label),
               const SizedBox(height: 18),
               Panel(
                 child: MemberRow(tab.icon, switch (tab) {
-                  Destination.offers => '',
-                  Destination.applications =>
-                    'Le suivi des candidatures sera disponible prochainement.',
+                  Destination.offers || Destination.applications => '',
                   Destination.assistant =>
                     'L’assistant n’est pas encore disponible.',
                   Destination.agenda =>
@@ -405,11 +393,6 @@ class HomeScreen extends StatelessWidget {
                   Destination.home => '',
                 }),
               ),
-              if (tab == Destination.applications)
-                TextButton(
-                  onPressed: () => _help(context),
-                  child: const Text('Enregistrer ou suivre ?'),
-                ),
               const SizedBox(height: 24),
               OutlinedButton(
                 onPressed: () => open(Destination.home),

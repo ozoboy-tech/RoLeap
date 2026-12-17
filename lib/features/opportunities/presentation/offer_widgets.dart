@@ -204,7 +204,8 @@ class FavoriteButton extends StatelessWidget {
     final key = offer.key;
     bool acceptLoss = false;
     if (!wanted && confirm) {
-      final last = offer.ended(model.now);
+      final linked = model.linked(key);
+      final last = offer.ended(model.now) && !linked;
       final approved = await memberSheet<bool>(
         context,
         last ? 'Retirer cette offre ?' : 'Retirer ce favori ?',
@@ -217,6 +218,8 @@ class FavoriteButton extends StatelessWidget {
               Text(
                 last
                     ? 'Cette offre est clôturée. Si vous retirez ce dernier lien, vous perdrez l’accès à sa fiche.'
+                    : linked
+                    ? 'Votre candidature et sa fiche resteront accessibles.'
                     : offer.personal
                     ? 'Votre annonce restera dans Mes ajouts.'
                     : 'Cette action ne change aucune candidature.',
@@ -237,7 +240,9 @@ class FavoriteButton extends StatelessWidget {
         ),
       );
       if (!context.mounted || approved != true) return;
-      if (!last && offer.ended(model.now)) return _set(context, false);
+      if (!last && !linked && offer.ended(model.now)) {
+        return _set(context, false);
+      }
       acceptLoss = last;
     }
     final messenger = ScaffoldMessenger.of(context);

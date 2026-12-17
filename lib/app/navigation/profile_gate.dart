@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../features/applications/domain/application.dart';
+import '../../features/applications/presentation/application_controller.dart';
 import '../../features/auth/presentation/auth_controller.dart';
 import '../../features/home/presentation/home_screen.dart';
 import '../../features/opportunities/domain/offer.dart';
@@ -31,9 +33,11 @@ class ProfileGate extends StatefulWidget {
     required this.access,
     required this.repository,
     this.offers,
+    this.applications,
   });
   final AuthController access;
   final ProfileRepository repository;
+  final ApplicationRepository? applications;
   final OfferRepository? offers;
   @override
   State<ProfileGate> createState() => _ProfileGateState();
@@ -42,7 +46,20 @@ class ProfileGate extends StatefulWidget {
 class _ProfileGateState extends State<ProfileGate> {
   late final account = widget.access.account!;
   late final model = ProfileController(widget.repository, account.id);
-  late final offers = OfferController(widget.offers, account.id);
+  late final applications = ApplicationController(
+    widget.applications,
+    account.id,
+  );
+  late final offers = OfferController(
+    widget.offers,
+    account.id,
+    applications: applications,
+  );
+  void _loadMemberData() {
+    offers.reload();
+    applications.reload();
+  }
+
   _Page page = _Page.loading;
   Destination tab = Destination.home;
   Detail field = Detail.displayName;
@@ -58,6 +75,7 @@ class _ProfileGateState extends State<ProfileGate> {
   @override
   void dispose() {
     offers.dispose();
+    applications.dispose();
     model.dispose();
     super.dispose();
   }
@@ -65,7 +83,7 @@ class _ProfileGateState extends State<ProfileGate> {
   Future<void> _load() async {
     final ok = await model.load();
     if (!mounted) return;
-    if (ok && model.confirmed != null) offers.reload();
+    if (ok && model.confirmed != null) _loadMemberData();
     setState(() {
       failed = !ok;
       if (ok) {
@@ -94,7 +112,7 @@ class _ProfileGateState extends State<ProfileGate> {
       setState(() => failed = true);
       return;
     }
-    if (initial) offers.reload();
+    if (initial) _loadMemberData();
     _go(
       initial
           ? _Page.firstAction

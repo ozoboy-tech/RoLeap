@@ -1,7 +1,6 @@
-import 'dart:math';
-
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/operation_id.dart';
 import '../../../shared/widgets/member_widgets.dart';
 import '../../../shared/widgets/roleap_primary_button.dart';
 import '../../profile/domain/profile.dart';
@@ -9,17 +8,6 @@ import '../../profile/presentation/goals_screen.dart';
 import '../domain/offer.dart';
 import 'offer_controller.dart';
 import 'offer_widgets.dart';
-
-// Cette clé identifie une tentative, jamais un compte ni une session.
-// La base génère elle-même l'identifiant définitif de l'annonce.
-String _requestId() {
-  final random = Random.secure();
-  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replaceAllMapped(
-    RegExp('[xy]'),
-    (m) => (m[0] == 'y' ? 8 + random.nextInt(4) : random.nextInt(16))
-        .toRadixString(16),
-  );
-}
 
 class OfferEditor extends StatefulWidget {
   const OfferEditor(this.model, {super.key, this.initial});
@@ -31,7 +19,7 @@ class OfferEditor extends StatefulWidget {
 
 class _OfferEditorState extends State<OfferEditor> {
   final form = GlobalKey<FormState>();
-  final request = _requestId();
+  final request = operationId();
   late final original = widget.initial;
   late Goal? category = original?.category;
   late DateTime? deadline = original?.deadline;
@@ -129,7 +117,9 @@ class _OfferEditorState extends State<OfferEditor> {
     final now = widget.model.now;
     final today = DateTime(now.year, now.month, now.day);
     final keep =
-        original != null && widget.model.favorite(original!.key) != null;
+        original != null &&
+        (widget.model.favorite(original!.key) != null ||
+            widget.model.linked(original!.key));
     final value = await showDatePicker(
       context: context,
       firstDate: keep ? DateTime(1900) : today,
@@ -289,7 +279,7 @@ class _OfferEditorState extends State<OfferEditor> {
                     child: const Text('Effacer la date'),
                   ),
                   const Text(
-                    'Pour retrouver cette fiche après la clôture, ajoutez-la aux favoris avant la date limite.',
+                    'Après la clôture, cette fiche reste accessible si elle est en favori ou liée à une candidature.',
                   ),
                 ],
                 const SizedBox(height: 16),

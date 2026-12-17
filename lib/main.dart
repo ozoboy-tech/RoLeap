@@ -6,6 +6,8 @@ import 'app/config/supabase_config.dart';
 import 'app/navigation/auth_navigation.dart';
 import 'app/navigation/profile_gate.dart';
 import 'app/theme/roleap_theme.dart';
+import 'features/applications/data/supabase_application_repository.dart';
+import 'features/applications/domain/application.dart';
 import 'features/auth/data/supabase_auth_service.dart';
 import 'features/auth/domain/auth_service.dart';
 import 'features/auth/presentation/access_status_screen.dart';
@@ -29,6 +31,9 @@ Future<void> main() async {
   runApp(
     RoLeapApp(
       service: service,
+      applications: service == null
+          ? null
+          : SupabaseApplicationRepository(Supabase.instance.client),
       offers: service == null
           ? null
           : SupabaseOfferRepository(Supabase.instance.client),
@@ -46,10 +51,12 @@ class RoLeapApp extends StatefulWidget {
     required this.service,
     this.profiles,
     this.offers,
+    this.applications,
     this.links = const Stream.empty(),
   });
   final AuthService? service;
   final ProfileRepository? profiles;
+  final ApplicationRepository? applications;
   final OfferRepository? offers;
   final Stream<Uri> links;
 
@@ -121,6 +128,7 @@ class _RoLeapAppState extends State<RoLeapApp> {
           access: access,
           repository: widget.profiles!,
           offers: widget.offers,
+          applications: widget.applications,
         ),
         AccessPage.recovery => AuthScreen(
           mode: AuthMode.newPassword,

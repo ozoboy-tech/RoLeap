@@ -10,6 +10,7 @@ import '../../opportunities/presentation/offer_detail.dart';
 import '../../opportunities/presentation/offer_feed.dart';
 import '../../opportunities/presentation/offer_widgets.dart';
 import '../../profile/domain/profile.dart';
+import '../../statistics/presentation/statistics_screen.dart';
 
 enum Destination {
   home('Accueil', Icons.home_rounded),
@@ -161,6 +162,22 @@ class HomeScreen extends StatelessWidget {
   final VoidCallback onProfile, hideHelp;
   final OfferController offers;
 
+  void _statistics(BuildContext context) {
+    offerPage<void>(
+      context,
+      StatisticsScreen(
+        offers,
+        bottom: _MemberNavigation(
+          tab: Destination.applications,
+          open: (value) {
+            Navigator.pop(context);
+            open(value);
+          },
+        ),
+      ),
+    );
+  }
+
   void _add(BuildContext context) async {
     final choice = await memberSheet<Destination>(
       context,
@@ -196,7 +213,11 @@ class HomeScreen extends StatelessWidget {
     final theme = Theme.of(context);
     final name = profile.details[Detail.displayName];
     if (tab == Destination.applications) {
-      return ApplicationList(offers, _MemberNavigation(tab: tab, open: open));
+      return ApplicationList(
+        offers,
+        _MemberNavigation(tab: tab, open: open),
+        statistics: () => _statistics(context),
+      );
     }
     if (tab == Destination.offers) {
       return ListenableBuilder(
@@ -376,7 +397,17 @@ class HomeScreen extends StatelessWidget {
                   );
                 },
               ),
-              const Heading('Mes candidatures', small: true),
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  const Heading('Mes candidatures', small: true),
+                  TextButton(
+                    onPressed: () => _statistics(context),
+                    child: const Text('Statistiques'),
+                  ),
+                ],
+              ),
               const SizedBox(height: 12),
               ApplicationSummary(offers, () => open(Destination.applications)),
             ]

@@ -1,11 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:ui' as ui;
 
-import 'package:flutter/services.dart'
-    show FontLoader, rootBundle, MethodChannel;
-import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
+import 'package:flutter/services.dart' show rootBundle, MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -18,11 +15,14 @@ import 'package:roleap/features/home/presentation/home_screen.dart';
 import 'package:roleap/features/opportunities/domain/offer.dart';
 import 'package:roleap/features/opportunities/presentation/offer_controller.dart';
 import 'package:roleap/features/profile/domain/profile.dart';
+import 'package:roleap/features/statistics/domain/statistics.dart';
 import 'package:roleap/main.dart';
 import 'package:supabase_flutter/supabase_flutter.dart'
     show SupabaseClient, AuthClientOptions;
 
 import 'support/fake_auth.dart';
+import 'support/preview.dart';
+import 'support/statistics_fixture.dart';
 
 const stamp = '2026-12-01T11:00:00Z';
 Fields step(String id, {bool done = false, bool required = true}) => {
@@ -92,6 +92,14 @@ class _Offers implements OfferRepository {
 }
 
 class _Repo implements ApplicationRepository {
+  Future<Statistics> Function(String period)? report;
+  @override
+  Future<Statistics> statistics(String account, String period) async {
+    expect(account, FakeAuth.user.id);
+    if (report == null) throw TrackingFailure.setup;
+    return report!(period);
+  }
+
   final rows = <String, Fields>{};
   final calls = <Fields>[];
   Completer<void>? hold;
@@ -280,6 +288,12 @@ void main() {
           }
           final params = jsonDecode(request.body) as Fields;
           sent.add(params);
+          if (request.url.pathSegments.last == 'read_my_statistics') {
+            return response({
+              ...sampleReport(params['period']),
+              'owner_id': owner,
+            });
+          }
           if (request.url.pathSegments.last == 'change_my_application') {
             return response({
               'owner_id': owner,
@@ -313,29 +327,27 @@ void main() {
       expect(sent.last['operation'], 'key');
       expect(sent.last['expected_account'], 'A');
       await expectLater(data.load('B'), throwsA(TrackingFailure.session));
+      expect((await data.statistics('A', '30')).replies, 4);
+      expect(sent.last, {'period': '30', 'expected_account': 'A'});
+      await expectLater(
+        data.statistics('B', 'all'),
+        throwsA(TrackingFailure.session),
+      );
       owner = 'B';
+      await expectLater(
+        data.statistics('A', 'all'),
+        throwsA(TrackingFailure.session),
+      );
       await expectLater(data.load('A'), throwsA(TrackingFailure.session));
     },
   );
 
-  bool fontsReady = false;
   Future<void> launch(
     WidgetTester t, {
     bool compact = false,
     bool dark = false,
   }) async {
-    if (!fontsReady &&
-        const String.fromEnvironment('TEST_PREVIEW').isNotEmpty) {
-      await t.runAsync(() async {
-        for (final name in ['Inter', 'SpaceGrotesk', 'MaterialIcons']) {
-          final asset = name == 'MaterialIcons'
-              ? 'fonts/MaterialIcons-Regular.otf'
-              : 'assets/fonts/$name.ttf';
-          await (FontLoader(name)..addFont(rootBundle.load(asset))).load();
-        }
-      });
-      fontsReady = true;
-    }
+    await previewFonts(t);
     t.view.devicePixelRatio = 1;
     t.view.physicalSize = compact ? const Size(320, 640) : const Size(412, 860);
     t.platformDispatcher.platformBrightnessTestValue = dark
@@ -365,20 +377,6 @@ void main() {
     await t.pumpAndSettle();
   }
 
-  Future<void> snap(WidgetTester t, String name) async {
-    const dir = String.fromEnvironment('TEST_PREVIEW');
-    if (dir.isEmpty) return;
-    final boundary = t.renderObject<RenderRepaintBoundary>(
-      find.byKey(const ValueKey('preview')),
-    );
-    await t.runAsync(() async {
-      final image = await boundary.toImage();
-      final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-      await File('$dir/$name.png').writeAsBytes(bytes!.buffer.asUint8List());
-      image.dispose();
-    });
-  }
-
   Future<void> tap(WidgetTester t, String text) async {
     final f = find.text(text).evaluate().isEmpty
         ? find.byTooltip(text).last
@@ -393,6 +391,102 @@ void main() {
     await t.tap(find.byKey(const ValueKey(Destination.applications)));
     await t.pumpAndSettle();
   }
+
+  for (final (dark, compact) in [(false, false), (true, false), (true, true)]) {
+    testWidgets(
+      'Bilan, effectifs, comparaison et période vide · sombre $dark, compact $compact',
+      (t) async {
+        repo.rows['one'] = row(status: 'sent', sent: true)
+          ..['steps'] = [step('Dépôt', done: true)..['confirmed_date'] = null];
+        repo.report = (p) async => Statistics.fromJson(
+          sampleReport(p, missing: repo.calls.isEmpty),
+          p,
+        );
+        await launch(t, dark: dark, compact: compact);
+        expect(find.text('Réponses'), findsOneWidget);
+        await tap(t, 'Statistiques');
+        expect(find.text('10 envois complets'), findsOneWidget);
+        final suffix = '$dark-$compact';
+        await snap(t, 'bilan-$suffix');
+        await tap(t, 'Indicateurs');
+        expect(find.text('2 / 1'), findsOneWidget);
+        await snap(t, 'indicateurs-$suffix');
+        await tap(t, 'Retour');
+        await tap(t, 'Taux et effectifs');
+        for (final text in [
+          '4 sur 10',
+          '2 sur 10',
+          '1 sur 10',
+          '40 %',
+          '20 %',
+          '10 %',
+        ]) {
+          expect(find.text(text), findsOneWidget);
+        }
+        await snap(t, 'taux-$suffix');
+        await tap(t, 'Retour');
+        await tap(t, 'Évolution');
+        expect(find.text('+2'), findsOneWidget);
+        expect(find.text('+25 %'), findsOneWidget);
+        await snap(t, 'evolution-$suffix');
+        await tap(t, 'Retour');
+        await tap(t, '7 jours');
+        expect(find.text('Taux indisponibles'), findsOneWidget);
+        expect(find.text('0 %'), findsNothing);
+        await snap(t, 'vide-$suffix');
+        await tap(t, 'Évolution');
+        expect(find.textContaining('Pourcentage indisponible'), findsOneWidget);
+        await tap(t, 'Retour');
+        await tap(t, 'Changer de période');
+        await tap(t, 'Tout l’historique');
+        expect(find.text('11 envois complets'), findsOneWidget);
+        await tap(t, 'Une date à préciser');
+        await tap(t, 'Analyste de données');
+        expect(find.textContaining('ne remplace pas'), findsOneWidget);
+        await snap(t, 'correction-$suffix');
+        await tap(t, 'Mois ou année');
+        await t.enterText(find.byType(TextFormField).last, '2025');
+        await t.pumpAndSettle();
+        await tap(t, 'Choisir');
+        await tap(t, 'Enregistrer la date');
+        expect(repo.calls.single, containsPair('child', 'Dépôt'));
+        expect(repo.calls.single['date'], '2025');
+        expect(repo.calls.single['action'], 'confirm');
+        expect(find.textContaining('Aucune date à préciser'), findsOneWidget);
+        await tap(t, 'Retour');
+        await tap(t, 'Retour');
+        await list(t);
+        await tap(t, 'Statistiques');
+        expect(find.text('10 envois complets'), findsOneWidget);
+      },
+    );
+  }
+
+  testWidgets(
+    'Bilan indisponible, nouvelle lecture et réponses dans le désordre',
+    (t) async {
+      await launch(t);
+      await tap(t, 'Statistiques');
+      expect(find.textContaining('pas encore configurées'), findsOneWidget);
+      expect(find.text('Taux indisponibles'), findsNothing);
+      final delayed = Completer<Statistics>();
+      repo.report = (p) async =>
+          p == '7' ? delayed.future : Statistics.fromJson(sampleReport(p), p);
+      await tap(t, 'Réessayer');
+      await tap(t, '7 jours');
+      expect(find.text('Chargement du bilan…'), findsOneWidget);
+      await tap(t, 'Tout');
+      delayed.complete(Statistics.fromJson(sampleReport('7'), '7'));
+      await t.pumpAndSettle();
+      expect(find.text('11 envois complets'), findsOneWidget);
+      await tap(t, 'Mois ou année');
+      await tap(t, 'Mois ou année');
+      await t.enterText(find.byType(TextFormField).last, '2025');
+      await t.pumpAndSettle();
+      await tap(t, 'Choisir');
+      expect(find.text('ANNÉE 2025'), findsOneWidget);
+    },
+  );
 
   testWidgets(
     'Une consultation reste neutre puis une préparation ouvre un seul dossier',

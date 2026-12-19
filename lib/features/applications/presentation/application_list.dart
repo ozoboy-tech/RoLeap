@@ -24,13 +24,18 @@ class ApplicationSummary extends StatelessWidget {
         }
         final sent = model.all.where((d) => d.sent).length;
         final archives = model.all.where((d) => d.archived).length;
-        return Panel(
-          child: MemberRow(
-            Icons.work_outline,
-            '${active.length} en cours',
-            subtitle:
-                '${sent == 1 ? '1 dépôt complet' : '$sent dépôts complets'} · ${archives == 1 ? '1 archive' : '$archives archives'}',
-            onTap: open,
+        return HomeStatistics(
+          model,
+          key: ValueKey(model.revision),
+          open: open,
+          fallback: Panel(
+            child: MemberRow(
+              Icons.work_outline,
+              '${active.length} en cours',
+              subtitle:
+                  '${sent == 1 ? '1 dépôt complet' : '$sent dépôts complets'} · ${archives == 1 ? '1 archive' : '$archives archives'}',
+              onTap: open,
+            ),
           ),
         );
       },
@@ -201,7 +206,13 @@ enum _Order { action, recent, name }
 enum _Section { current, finished, archived }
 
 class ApplicationList extends StatefulWidget {
-  const ApplicationList(this.offers, this.bottom, {super.key});
+  const ApplicationList(
+    this.offers,
+    this.bottom, {
+    super.key,
+    required this.statistics,
+  });
+  final VoidCallback statistics;
   final OfferController offers;
   final Widget bottom;
   @override
@@ -472,27 +483,37 @@ class _ApplicationListState extends State<ApplicationList> {
           });
       return MemberPage(
         bottom: widget.bottom,
-        header: Row(
+        header: Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            Expanded(
-              child: Heading(
-                'Candidatures',
-                small:
-                    MediaQuery.sizeOf(context).width < 375 ||
-                    MediaQuery.textScalerOf(context).scale(14) > 17,
-              ),
+            Heading(
+              'Candidatures',
+              small:
+                  MediaQuery.sizeOf(context).width < 375 ||
+                  MediaQuery.textScalerOf(context).scale(14) > 17,
             ),
-            IconButton(
-              tooltip: 'Actualiser',
-              icon: const Icon(Icons.refresh),
-              onPressed: model.busy ? null : model.reload,
-            ),
-            IconButton.filled(
-              tooltip: 'Ajouter une candidature',
-              icon: const Icon(Icons.add),
-              onPressed: !model.loaded || model.busy
-                  ? null
-                  : () => addApplication(context, widget.offers),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IconButton(
+                  tooltip: 'Statistiques',
+                  icon: const Icon(Icons.bar_chart_rounded),
+                  onPressed: widget.statistics,
+                ),
+                IconButton(
+                  tooltip: 'Actualiser',
+                  icon: const Icon(Icons.refresh),
+                  onPressed: model.busy ? null : model.reload,
+                ),
+                IconButton.filled(
+                  tooltip: 'Ajouter une candidature',
+                  icon: const Icon(Icons.add),
+                  onPressed: !model.loaded || model.busy
+                      ? null
+                      : () => addApplication(context, widget.offers),
+                ),
+              ],
             ),
           ],
         ),

@@ -7,6 +7,7 @@ import '../../opportunities/presentation/offer_controller.dart';
 import '../../opportunities/presentation/offer_detail.dart';
 import '../../opportunities/presentation/offer_widgets.dart';
 import '../../profile/domain/profile.dart';
+import '../../statistics/presentation/statistics_widgets.dart';
 import '../domain/application.dart';
 import 'application_controller.dart';
 import 'local_proof.dart';
@@ -15,6 +16,7 @@ part 'application_forms.dart';
 part 'application_detail.dart';
 part 'application_list.dart';
 part 'application_entry.dart';
+part 'date_correction.dart';
 
 const _gap = SizedBox(height: 14);
 const _space = SizedBox(height: 22);
@@ -84,16 +86,18 @@ class _Service extends StatelessWidget {
   const _Service(this.model);
   final ApplicationController model;
   @override
-  Widget build(BuildContext context) => Panel(
-    child: MemberRow(
-      model.busy ? Icons.hourglass_top : Icons.refresh,
-      model.busy
-          ? 'Chargement des candidatures…'
-          : 'Actualiser les candidatures',
-      subtitle: model.busy ? null : model.error?.message,
-      onTap: model.busy ? null : model.reload,
-    ),
-  );
+  Widget build(BuildContext context) => model.error == TrackingFailure.session
+      ? InlineError(TrackingFailure.session.message)
+      : Panel(
+          child: MemberRow(
+            model.busy ? Icons.hourglass_top : Icons.refresh,
+            model.busy
+                ? 'Chargement des candidatures…'
+                : 'Actualiser les candidatures',
+            subtitle: model.busy ? null : model.error?.message,
+            onTap: model.busy ? null : model.reload,
+          ),
+        );
 }
 
 class _Select<T> extends StatelessWidget {
@@ -262,15 +266,26 @@ class _DateField extends StatelessWidget {
   );
 }
 
+Future<String?> chooseMonthOrYear(
+  BuildContext context, {
+  String? value,
+  DateTime? through,
+}) => memberSheet<String>(
+  context,
+  'Mois ou année',
+  _Approximate(value, through: through),
+);
+
 class _Approximate extends StatefulWidget {
-  const _Approximate(this.value);
+  const _Approximate(this.value, {this.through});
   final String? value;
+  final DateTime? through;
   @override
   State<_Approximate> createState() => _ApproximateState();
 }
 
 class _ApproximateState extends State<_Approximate> {
-  final now = DateTime.now().toUtc();
+  late final now = widget.through ?? DateTime.now().toUtc();
   late String year = widget.value?.substring(0, 4) ?? '';
   late int month = (widget.value?.length ?? 0) >= 7
       ? int.parse(widget.value!.substring(5, 7))
@@ -294,7 +309,7 @@ class _ApproximateState extends State<_Approximate> {
         ),
         _gap,
         _Select('Mois', Icons.date_range, month, {
-          0: 'Mois inconnu',
+          0: widget.through == null ? 'Mois inconnu' : 'Toute l’année',
           for (int m = 1; m <= 12; m++)
             m: dayLabel(DateTime(2020, m, 1)).split(' ')[1],
         }, (v) => setState(() => month = v)),

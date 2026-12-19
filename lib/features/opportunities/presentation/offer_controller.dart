@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../applications/presentation/application_controller.dart';
 import '../domain/offer.dart';
+import '../domain/search.dart';
 
 /// Pas de cache persistant. Le contrôleur est détruit avec la session.
 /// Les listes et la fiche consultent toutes la même collection confirmée.
@@ -16,6 +17,74 @@ class OfferController extends ChangeNotifier {
   final OfferRepository? repository;
   final String account;
   final _items = <OfferKey, SavedOffer>{};
+  SearchLibrary? library;
+  bool searching = false, changingSearch = false;
+  bool get revoked => failure == OfferFailure.session;
+  bool get _closed => _disposed || revoked;
+
+  // Les deux lectures sont indépendantes. Un refus invalide aussi la réponse
+  // qui arriverait ensuite, jusqu'à la création d'une nouvelle session.
+  void _revoke() {
+    _timer?.cancel();
+    failure = OfferFailure.session;
+    loaded = false;
+    _items.clear();
+    library = null;
+    recent.clear();
+    searchError = OfferFailure.session.message;
+  }
+
+  String? searchError;
+  final recent = <Criteria>[];
+  void remember(Criteria criteria) {
+    if (_closed || criteria.labels.isEmpty) return;
+    recent.removeWhere(
+      (c) => c.toJson().toString() == criteria.toJson().toString(),
+    );
+    recent.insert(0, criteria.copy());
+    if (recent.length > 5) recent.removeLast();
+  }
+
+  Future<bool> updateSearches([SearchJson? change]) async {
+    if (_closed || searching) return false;
+    final source = repository;
+    if (source is! SearchRepository) return false;
+    searching = true;
+    changingSearch = change != null;
+    searchError = null;
+    notifyListeners();
+    try {
+      final result = await (source as SearchRepository).searches(
+        account,
+        change: change,
+      );
+      if (_closed) return false;
+      library = result;
+      return true;
+    } catch (e) {
+      if (_closed) return false;
+      if (e == OfferFailure.session) {
+        _revoke();
+        return false;
+      }
+      library = null;
+      searchError = switch (e) {
+        OfferFailure.setup =>
+          'Les recherches enregistrées ne sont pas encore configurées.',
+        OfferFailure.conflict =>
+          'La liste a changé. Rechargez vos recherches avant de continuer.',
+        OfferFailure.invalid =>
+          'Vérifiez le nom et les critères de la recherche.',
+        _ => change == null ? 'Recherches et état des sources indisponibles.' : 'Modification non confirmée. Rechargez la liste avant de réessayer.',
+      };
+      return false;
+    } finally {
+      searching = false;
+      changingSearch = false;
+      if (!_disposed) notifyListeners();
+    }
+  }
+
   bool _disposed = false, busy = false, loaded = false;
   OfferFailure? failure;
   Duration _offset = Duration.zero;
@@ -40,11 +109,12 @@ class OfferController extends ChangeNotifier {
   }
 
   Future<void> reload() async {
-    if (_disposed || busy) return;
+    if (_closed || busy) return;
+    final refresh = updateSearches();
     try {
       await _run((repo) async {
         final data = await repo.load(account);
-        if (_disposed) return;
+        if (_closed) return;
         _offset = data.serverTime.difference(DateTime.now().toUtc());
         _items
           ..clear()
@@ -53,17 +123,19 @@ class OfferController extends ChangeNotifier {
         failure = null;
       });
     } on OfferFailure catch (e) {
-      if (_disposed) return;
+      if (_closed) return;
       failure = e;
       loaded = false;
       _items.clear();
       notifyListeners();
+    } finally {
+      await refresh;
     }
   }
 
   Future<Offer> save(Map<String, dynamic> draft) => _run((repo) async {
     final result = await repo.save(account, draft);
-    if (!_disposed) _items[result.offer.key] = result;
+    if (!_closed) _items[result.offer.key] = result;
     return result.offer;
   });
 
@@ -77,7 +149,7 @@ class OfferController extends ChangeNotifier {
           wanted,
           acceptLoss: acceptLoss,
         );
-        if (_disposed) return;
+        if (_closed) return;
         if (result.removed) {
           _items.remove(key);
         } else {
@@ -86,18 +158,17 @@ class OfferController extends ChangeNotifier {
       });
 
   Future<T> _run<T>(Future<T> Function(OfferRepository) call) async {
-    if (_disposed || busy) throw OfferFailure.unavailable;
+    if (_closed) throw OfferFailure.session;
+    if (busy) throw OfferFailure.unavailable;
     busy = true;
     notifyListeners();
     try {
       if (repository == null) throw OfferFailure.setup;
-      return await call(repository!);
+      final result = await call(repository!);
+      if (_closed) throw OfferFailure.session;
+      return result;
     } on OfferFailure catch (error) {
-      if (error == OfferFailure.session) {
-        failure = error;
-        loaded = false;
-        _items.clear();
-      }
+      if (!_disposed && error == OfferFailure.session) _revoke();
       rethrow;
     } catch (_) {
       throw OfferFailure.unavailable;
@@ -139,6 +210,8 @@ class OfferController extends ChangeNotifier {
     _disposed = true;
     _timer?.cancel();
     _items.clear();
+    library = null;
+    recent.clear();
     super.dispose();
   }
 }

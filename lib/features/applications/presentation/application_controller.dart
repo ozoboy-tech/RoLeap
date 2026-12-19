@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../../core/operation_id.dart';
 import '../../opportunities/domain/offer.dart';
+import '../../statistics/domain/statistics.dart';
 import '../domain/application.dart';
 
 /// La liste n'est publiée qu'une fois toutes les pages reçues. Les formulaires
@@ -11,8 +12,30 @@ class ApplicationController extends ChangeNotifier {
   final ApplicationRepository? repository;
   final String account;
   final _data = <String, Dossier>{};
+  int _revision = 0;
+  int get revision => _revision;
+
+  Future<Statistics> statistics(String period) async {
+    if (_closed) throw TrackingFailure.session;
+    if (repository == null) throw TrackingFailure.setup;
+    try {
+      final report = await repository!.statistics(account, period);
+      if (_closed) throw TrackingFailure.session;
+      return report;
+    } on TrackingFailure catch (failure) {
+      if (failure == TrackingFailure.session && !_closed) {
+        error = failure;
+        loaded = false;
+        _data.clear();
+        notifyListeners();
+      }
+      rethrow;
+    }
+  }
+
   bool _disposed = false, busy = false, loaded = false;
   TrackingFailure? error;
+  bool get _closed => _disposed || error == TrackingFailure.session;
   Iterable<Dossier> get all => _data.values;
   Dossier? find(String id) => _data[id];
   Dossier? linked(OfferKey key) {
@@ -42,19 +65,21 @@ class ApplicationController extends ChangeNotifier {
     });
 
   Future<void> reload() async {
-    if (busy || _disposed) return;
+    if (busy || _closed) return;
     busy = true;
     notifyListeners();
     try {
       if (repository == null) throw TrackingFailure.setup;
       final rows = await repository!.load(account);
-      if (_disposed) return;
+      if (_closed) return;
       _data
         ..clear()
         ..addEntries(rows.map((d) => MapEntry(d.id, d)));
       loaded = true;
+      _revision++;
       error = null;
     } catch (e) {
+      if (_closed) return;
       _data.clear();
       loaded = false;
       error = e is TrackingFailure ? e : TrackingFailure.unavailable;
@@ -65,7 +90,7 @@ class ApplicationController extends ChangeNotifier {
   }
 
   Future<Dossier> change(Fields payload, {String? operation}) async {
-    if (_disposed) throw TrackingFailure.session;
+    if (_closed) throw TrackingFailure.session;
     if (!loaded || busy || error != null) {
       throw error ?? TrackingFailure.unavailable;
     }
@@ -77,10 +102,12 @@ class ApplicationController extends ChangeNotifier {
         operation ?? operationId(),
         payload,
       );
-      if (_disposed) throw TrackingFailure.session;
+      if (_closed) throw TrackingFailure.session;
       _data[result.id] = result;
+      _revision++;
       return result;
     } catch (e) {
+      if (_closed) throw TrackingFailure.session;
       final reason = e is TrackingFailure && e != TrackingFailure.unavailable
           ? e
           : TrackingFailure.uncertain;

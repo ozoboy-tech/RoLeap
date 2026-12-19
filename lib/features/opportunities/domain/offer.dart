@@ -8,6 +8,17 @@ typedef Library = ({List<SavedOffer> items, DateTime serverTime});
 
 enum Pay { paid, unpaid, unknown }
 
+enum PayPeriod {
+  hour('heure'),
+  day('jour'),
+  month('mois'),
+  year('an'),
+  mission('mission');
+
+  const PayPeriod(this.label);
+  final String label;
+}
+
 enum Mode {
   remote('À distance'),
   hybrid('Hybride'),
@@ -81,6 +92,12 @@ class Offer {
     this.compensation,
     this.duration,
     this.experience,
+    this.occupation,
+    this.experienceMin,
+    this.amountMin,
+    this.amountMax,
+    this.currency,
+    this.payPeriod,
     this.sources = const [],
     this.requirements = const [],
   });
@@ -93,6 +110,28 @@ class Offer {
   final Mode? mode;
   final Pay pay;
   final String? compensation, duration, experience;
+  final String? occupation, currency;
+  final int? experienceMin, amountMin, amountMax;
+  final PayPeriod? payPeriod;
+  String? get payLabel {
+    if (payPeriod == null || currency == null) return compensation;
+    final range = amountMin == null
+        ? 'Jusqu’à $amountMax'
+        : amountMax == null
+        ? 'Dès $amountMin'
+        : amountMin == amountMax
+        ? '$amountMin'
+        : '$amountMin à $amountMax';
+    return '$range $currency / ${payPeriod!.label}';
+  }
+
+  String? get experienceLabel => experienceMin == null
+      ? experience
+      : experienceMin == 0
+      ? 'Débutants acceptés'
+      : experienceMin == 1
+      ? '1 an minimum'
+      : '$experienceMin ans minimum';
   final DateTime? deadline, instant, published;
   final bool closed;
   final List<Publication> sources;

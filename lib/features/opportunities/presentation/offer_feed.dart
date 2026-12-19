@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/operation_id.dart';
 import '../../../shared/widgets/member_widgets.dart';
+import '../domain/search.dart';
 import '../../profile/domain/profile.dart';
 import '../../profile/presentation/goals_screen.dart';
 import '../domain/feed.dart';
@@ -8,6 +10,9 @@ import '../domain/offer.dart';
 import 'offer_controller.dart';
 import 'offer_detail.dart';
 import 'offer_widgets.dart';
+
+part 'search_filters.dart';
+part 'saved_searches.dart';
 
 class OfferFeed extends StatefulWidget {
   const OfferFeed({
@@ -27,25 +32,12 @@ class OfferFeed extends StatefulWidget {
 
 class _OfferFeedState extends State<OfferFeed> {
   final query = TextEditingController();
-  bool explore = false,
-      compact = false,
-      uncertain = false,
-      includeUnknown = false;
-  bool paid = false, remote = false;
-  String place = '';
-  Goal? category;
-  Order order = Order.relevance;
-  // Les filtres ponctuels d'Explorer ne remplacent jamais ceux du fil.
-  ({
-    String query,
-    String place,
-    bool paid,
-    bool remote,
-    bool mixed,
-    bool uncertain,
-    Order order,
-  })?
-  _previous;
+  bool compact = false, uncertain = false;
+  Criteria filters = Criteria();
+  Criteria? previous;
+  bool get explore => !filters.personalized;
+  bool get includeUnknown => filters.mixed;
+  Order get order => filters.order;
 
   @override
   void dispose() {
@@ -55,114 +47,79 @@ class _OfferFeedState extends State<OfferFeed> {
 
   void _clear() {
     query.clear();
-    category = null;
-    paid = remote = uncertain = includeUnknown = false;
-    place = '';
+    filters = Criteria(personalized: !explore);
+    uncertain = false;
+  }
+
+  void _apply(Criteria value, {bool results = true}) {
+    FocusScope.of(context).unfocus();
+    setState(() {
+      if (!explore && !value.personalized) previous = filters.copy();
+      if (value.personalized) previous = null;
+      filters = value.copy();
+      query.text = filters.query;
+      uncertain = false;
+      _all = explore && results;
+    });
   }
 
   void _mode(bool browse) {
-    FocusScope.of(context).unfocus();
-    setState(() {
-      if (!explore && browse) {
-        _previous = (
-          query: query.text,
-          place: place,
-          paid: paid,
-          remote: remote,
-          mixed: includeUnknown,
-          uncertain: uncertain,
-          order: order,
-        );
-      }
-      explore = browse;
-      _clear();
-      _all = false;
-      order = explore ? Order.recent : Order.relevance;
-      final saved = _previous;
-      if (!browse && saved != null) {
-        query.text = saved.query;
-        place = saved.place;
-        paid = saved.paid;
-        remote = saved.remote;
-        includeUnknown = saved.mixed;
-        uncertain = saved.uncertain;
-        order = saved.order;
-        _previous = null;
-      }
-    });
+    if (browse) {
+      _apply(
+        Criteria(personalized: false)..order = Order.recent,
+        results: false,
+      );
+    } else {
+      _apply(previous ?? Criteria());
+    }
   }
 
   Future<void> _filters() async {
     FocusScope.of(context).unfocus();
-    var location = place;
-    var money = paid;
-    var distance = remote;
-    var mixed = includeUnknown;
-    final ok = await memberSheet<bool>(
+    final draft = await offerPage<Criteria>(
       context,
-      'Filtres',
-      StatefulBuilder(
-        builder: (sheet, refresh) => Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            TextFormField(
-              initialValue: location,
-              decoration: const InputDecoration(labelText: 'Ville ou pays'),
-              onChanged: (v) => location = v,
-            ),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('À distance uniquement'),
-              value: distance,
-              onChanged: (v) => refresh(() => distance = v),
-            ),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Rémunération confirmée'),
-              value: money,
-              onChanged: (v) => refresh(() => money = v),
-            ),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Inclure les offres à vérifier'),
-              value: mixed,
-              onChanged: (v) => refresh(() => mixed = v),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(sheet, true),
-              child: const Text('Appliquer'),
-            ),
-            TextButton(
-              onPressed: () => Navigator.pop(sheet, false),
-              child: const Text('Réinitialiser les filtres'),
-            ),
-          ],
-        ),
-      ),
+      _FilterPage(filters.copy(), widget.profile),
     );
-    if (!mounted || ok == null) return;
-    setState(() {
-      place = ok ? location.trim() : '';
-      paid = ok && money;
-      remote = ok && distance;
-      includeUnknown = ok && mixed;
-      uncertain = false;
-    });
+    if (mounted && draft != null) {
+      _apply(draft);
+      widget.model.remember(draft);
+    }
+  }
+
+  Future<void> _saved() async {
+    FocusScope.of(context).unfocus();
+    final choice = await offerPage<Criteria>(
+      context,
+      _SearchList(widget.model, widget.profile),
+    );
+    if (mounted && choice != null) _apply(choice);
+  }
+
+  Future<void> _saveSearch() async {
+    final saved = await offerPage<bool>(
+      context,
+      _SaveSearch(widget.model, widget.profile, filters.copy()),
+    );
+    if (mounted && saved == true) {
+      feedbackMessage(context, 'Recherche enregistrée.');
+    }
   }
 
   Widget _explorer(BuildContext context) {
     final theme = Theme.of(context);
     final goals = widget.profile.goals;
     void select(Goal goal) => setState(() {
-      category = goal;
+      filters.category = goal;
       uncertain = false;
     });
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            const Expanded(child: Heading('Mes objectifs', small: true)),
+            const Heading('Mes objectifs', small: true),
             TextButton(onPressed: widget.edit, child: const Text('Modifier')),
           ],
         ),
@@ -243,22 +200,22 @@ class _OfferFeedState extends State<OfferFeed> {
   @override
   Widget build(BuildContext context) {
     final model = widget.model;
+    final narrow =
+        MediaQuery.textScalerOf(context).scale(210) + 136 >
+        MediaQuery.sizeOf(context).width;
+    if (model.revoked) {
+      return MemberPage(
+        bottom: widget.bottom,
+        header: Heading('Opportunités', small: narrow),
+        children: [LibraryStatus(model)],
+      );
+    }
     final p = widget.profile;
-    final filtered =
-        query.text.isNotEmpty ||
-        place.isNotEmpty ||
-        paid ||
-        remote ||
-        category != null;
+    final filtered = filters.labels.isNotEmpty;
     final showGrid = explore && !filtered && !_all;
-    final feed = Feed(
-      profile: explore ? null : p,
-      category: category,
-      query: query.text,
-      paid: paid,
-      remote: remote,
-      place: place,
-    );
+    final feed = filters.feed(p, model.now);
+    final health = model.library;
+    final unavailable = health?.unavailable == true;
     final yes = <Offer>[], maybe = <Offer>[];
     for (final item in model.catalog) {
       switch (feed.match(item)) {
@@ -309,30 +266,33 @@ class _OfferFeedState extends State<OfferFeed> {
             ),
           ),
         ),
-      TextButton(
-        onPressed: () =>
-            offerPage<void>(context, OfferLibrary(model, personal: true)),
-        child: const Text('Mes ajouts'),
-      ),
+      TextButton(onPressed: _saved, child: const Text('Mes recherches')),
     ];
     return MemberPage(
       key: PageStorageKey(explore ? 'exploration' : 'fil'),
       bottom: widget.bottom,
-      header: Row(
+      header: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          const Expanded(child: Heading('Opportunités')),
-          IconButton(
-            tooltip: 'Saisir une annonce privée',
-            onPressed: () => addOffer(context, model),
-            icon: const Icon(Icons.add),
-          ),
-          IconButton(
-            tooltip: 'Mes favoris',
-            onPressed: () => offerPage<void>(
-              context,
-              OfferLibrary(model, explore: () => _mode(true)),
-            ),
-            icon: const Icon(Icons.bookmark_outline),
+          Heading('Opportunités', small: narrow),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              IconButton(
+                tooltip: 'Saisir une annonce privée',
+                onPressed: () => addOffer(context, model),
+                icon: const Icon(Icons.add),
+              ),
+              IconButton(
+                tooltip: 'Mes favoris',
+                onPressed: () => offerPage<void>(
+                  context,
+                  OfferLibrary(model, explore: () => _mode(true)),
+                ),
+                icon: const Icon(Icons.bookmark_outline),
+              ),
+            ],
           ),
         ],
       ),
@@ -345,16 +305,41 @@ class _OfferFeedState extends State<OfferFeed> {
               child: TextField(
                 controller: query,
                 textInputAction: TextInputAction.search,
-                onChanged: (_) => setState(() => uncertain = false),
+                maxLength: 120,
+                onSubmitted: (_) => model.remember(filters),
+                onChanged: (v) => setState(() {
+                  filters.query = v;
+                  uncertain = false;
+                }),
                 decoration: InputDecoration(
-                  hintText: 'Métier, mot-clé ou organisme',
-                  prefixIcon: const Icon(Icons.search),
+                  hintText: narrow
+                      ? 'Chercher'
+                      : 'Métier, mot-clé ou organisme',
+                  counterText: '',
+                  prefixIcon: IconButton(
+                    tooltip: 'Suggestions et recherches récentes',
+                    icon: const Icon(Icons.search),
+                    onPressed: () async {
+                      final choice = await offerPage<Criteria>(
+                        context,
+                        _SearchSuggestions(model, filters.copy()),
+                      );
+                      if (mounted && choice != null) {
+                        model.remember(choice);
+                        _apply(choice);
+                      }
+                    },
+                  ),
                   suffixIcon: query.text.isEmpty
                       ? null
                       : IconButton(
                           tooltip: 'Effacer',
                           icon: const Icon(Icons.close),
-                          onPressed: () => setState(query.clear),
+                          onPressed: () => setState(() {
+                            query.clear();
+                            filters.query = '';
+                            uncertain = false;
+                          }),
                         ),
                 ),
               ),
@@ -387,25 +372,20 @@ class _OfferFeedState extends State<OfferFeed> {
           Wrap(
             spacing: 7,
             children: [
-              if (category != null)
+              for (final entry in filters.labels.entries.where(
+                (e) => e.key != 'query',
+              ))
                 InputChip(
-                  label: Text(category!.label),
-                  onDeleted: () => setState(() => category = null),
+                  label: Text(entry.value, overflow: TextOverflow.ellipsis),
+                  onDeleted: () => setState(() {
+                    filters.remove(entry.key);
+                    uncertain = false;
+                  }),
                 ),
-              if (place.isNotEmpty)
-                InputChip(
-                  label: Text(place),
-                  onDeleted: () => setState(() => place = ''),
-                ),
-              if (remote)
-                InputChip(
-                  label: const Text('À distance'),
-                  onDeleted: () => setState(() => remote = false),
-                ),
-              if (paid)
-                InputChip(
-                  label: const Text('Rémunéré'),
-                  onDeleted: () => setState(() => paid = false),
+              if (filtered)
+                TextButton(
+                  onPressed: () => setState(_clear),
+                  child: const Text('Tout effacer'),
                 ),
               if (explore)
                 TextButton(
@@ -423,32 +403,53 @@ class _OfferFeedState extends State<OfferFeed> {
           LibraryStatus(model)
         else ...[
           const SizedBox(height: 12),
-          Row(
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Expanded(
-                child: Heading(
-                  explore ? 'Résultats' : 'À découvrir',
-                  small: true,
-                ),
-              ),
-              if (visible.isNotEmpty)
-                IconButton(
-                  tooltip: compact ? 'Vue cartes' : 'Vue compacte',
-                  icon: Icon(
-                    compact
-                        ? Icons.grid_view_rounded
-                        : Icons.view_list_outlined,
+              Heading(explore ? 'Résultats' : 'À découvrir', small: true),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (visible.isNotEmpty)
+                    IconButton(
+                      tooltip: compact ? 'Vue cartes' : 'Vue compacte',
+                      icon: Icon(
+                        compact
+                            ? Icons.grid_view_rounded
+                            : Icons.view_list_outlined,
+                      ),
+                      onPressed: () => setState(() => compact = !compact),
+                    ),
+                  IconButton(
+                    tooltip: 'Actualiser',
+                    onPressed: model.busy ? null : model.reload,
+                    icon: const Icon(Icons.refresh),
                   ),
-                  onPressed: () => setState(() => compact = !compact),
-                ),
-              IconButton(
-                tooltip: 'Actualiser',
-                onPressed: model.busy ? null : model.reload,
-                icon: const Icon(Icons.refresh),
+                ],
               ),
             ],
           ),
-          if (model.busy) const Text('Actualisation…'),
+          if (model.busy)
+            const Text('Actualisation…')
+          else if (model.searching && health == null)
+            const Text('Vérification des sources…'),
+          if (model.searchError != null ||
+              health != null &&
+                  (health.enabled == 0 || health.partial || unavailable))
+            _SourcesStatus(model),
+          if (health?.checked != null)
+            Text(
+              'Dernière collecte réussie le ${instantLabel(health!.checked!)}',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          if (visible.isNotEmpty && !unavailable)
+            Text(
+              visible.length > limit
+                  ? '$limit offres affichées sur ${visible.length}'
+                  : '${visible.length} offre${visible.length > 1 ? 's' : ''} affichée${visible.length > 1 ? 's' : ''}',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
           if (maybe.isNotEmpty)
             Wrap(
               spacing: 8,
@@ -459,7 +460,7 @@ class _OfferFeedState extends State<OfferFeed> {
                   showCheckmark: false,
                   onSelected: (_) => setState(() {
                     uncertain = false;
-                    includeUnknown = false;
+                    filters.mixed = false;
                   }),
                 ),
                 ChoiceChip(
@@ -468,7 +469,7 @@ class _OfferFeedState extends State<OfferFeed> {
                   showCheckmark: false,
                   onSelected: (_) => setState(() {
                     uncertain = true;
-                    includeUnknown = false;
+                    filters.mixed = false;
                   }),
                 ),
               ],
@@ -486,9 +487,7 @@ class _OfferFeedState extends State<OfferFeed> {
                     Builder(
                       builder: (sheet) => Column(
                         children: [
-                          for (final value in Order.values.where(
-                            (v) => !explore || v != Order.relevance,
-                          ))
+                          for (final value in Order.values)
                             MemberRow(
                               Icons.sort,
                               value.label,
@@ -499,12 +498,38 @@ class _OfferFeedState extends State<OfferFeed> {
                       ),
                     ),
                   );
-                  if (mounted && next != null) setState(() => order = next);
+                  if (mounted && next != null) {
+                    setState(() => filters.order = next);
+                  }
                 },
               ),
             ),
-          if (visible.isEmpty) _empty(model, filtered, maybe.isNotEmpty),
-          for (final item in visible)
+          if (checking)
+            TextButton.icon(
+              onPressed: () => setState(() {
+                filters.mixed = true;
+                uncertain = false;
+              }),
+              icon: const Icon(Icons.playlist_add),
+              label: const Text('Inclure ces offres dans la liste'),
+            ),
+          if (visible.isEmpty &&
+              !unavailable &&
+              health?.partial != true &&
+              health?.enabled != 0 &&
+              model.searchError == null &&
+              !model.searching &&
+              !model.busy)
+            _empty(model, filtered, maybe.isNotEmpty),
+          if (visible.isEmpty && filters.place.isNotEmpty)
+            OutlinedButton(
+              onPressed: () => setState(() {
+                filters.place = '';
+                uncertain = false;
+              }),
+              child: const Text('Retirer le lieu et relancer'),
+            ),
+          for (final item in visible.take(limit))
             Padding(
               padding: const EdgeInsets.only(top: 10),
               child: OfferCard(
@@ -516,11 +541,31 @@ class _OfferFeedState extends State<OfferFeed> {
                     offerPage<void>(context, OfferDetail(model, item.key)),
               ),
             ),
+          if (visible.length > limit)
+            TextButton(
+              onPressed: () => setState(() => limit += 30),
+              child: const Text('Voir plus d’offres'),
+            ),
+          const SizedBox(height: 14),
+          OutlinedButton.icon(
+            onPressed: model.searching ? null : _saveSearch,
+            icon: const Icon(Icons.notifications_none),
+            label: const Text(
+              'Enregistrer la recherche',
+              textAlign: TextAlign.center,
+            ),
+          ),
         ],
+        TextButton(
+          onPressed: () =>
+              offerPage<void>(context, OfferLibrary(model, personal: true)),
+          child: const Text('Mes ajouts'),
+        ),
       ],
     );
   }
 
+  int limit = 30;
   bool _all = false;
   Widget _empty(OfferController model, bool filtered, bool unknown) {
     if (unknown) {

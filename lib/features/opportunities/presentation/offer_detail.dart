@@ -66,8 +66,9 @@ class OfferDetail extends StatelessWidget {
       final due = dueLabel(item.deadline, item.instant);
       final facts = [
         item.duration,
-        item.experience,
-        item.compensation ??
+        item.occupation,
+        item.experienceLabel,
+        item.payLabel ??
             switch (item.pay) {
               Pay.paid => 'Rémunération prévue',
               Pay.unpaid => 'Non rémunéré',

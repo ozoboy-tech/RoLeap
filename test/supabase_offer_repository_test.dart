@@ -28,7 +28,12 @@ void main() {
     'personal': false,
     'title': 'Annonce',
     'category_code': 'employment',
-    'pay_state': 'unknown',
+    'pay_state': 'paid',
+    'amount_min': 100000,
+    'currency': 'XOF',
+    'pay_period': 'month',
+    'experience_min': 0,
+    'occupation': 'Conseil',
     'state': 'open',
     'deadline': '2026-12-17',
     'created_at': stamp,
@@ -90,6 +95,10 @@ void main() {
         return response({
           'owner_id': owner,
           ...switch (name) {
+            'read_my_searches' || 'change_my_search' => {
+              'searches': [],
+              'health': {'enabled': 2, 'healthy': 1, 'last_check': stamp},
+            },
             'read_my_offers' => {
               'server_time': stamp,
               'more': params['before_id'] == null,
@@ -122,11 +131,40 @@ void main() {
     expect(data.items.length, 2);
     final first = data.items.first;
     expect(first.added, DateTime.parse(stamp));
+    expect(first.offer.payPeriod, PayPeriod.month);
+    expect(first.offer.amountMin, 100000);
+    expect(first.offer.experienceMin, 0);
+    expect(first.offer.occupation, 'Conseil');
     expect(first.offer.deadline, DateTime.utc(2026, 12, 17));
     expect(first.offer.sources.length, 2);
     expect(first.offer.requirements.single.label, 'Diplôme');
     expect(data.items.last.offer.personal, isTrue);
   });
+
+  test(
+    'Recherches liées au compte, lecture et modification distinctes',
+    () async {
+      final library = await repo.searches(account);
+      expect(library.partial, isTrue);
+      expect(library.checked, DateTime.parse(stamp));
+      expect(calls.single.name, 'read_my_searches');
+      expect(calls.single.params, {'expected_account': account});
+      const payload = {'id': 'id', 'version': 1, 'active': false};
+      await repo.searches(account, change: payload);
+      expect(calls.last.name, 'change_my_search');
+      expect(calls.last.params, {
+        'expected_account': account,
+        'payload': payload,
+      });
+      owner = 'b';
+      await expectLater(repo.searches(account), throwsA(OfferFailure.session));
+      await expectLater(
+        repo.searches('b', change: payload),
+        throwsA(OfferFailure.session),
+      );
+      expect(calls.length, 3);
+    },
+  );
 
   test(
     'Création et retrait confirmé envoient la bonne cible et la bonne session',

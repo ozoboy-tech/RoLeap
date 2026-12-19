@@ -309,13 +309,13 @@ class OfferCard extends StatelessWidget {
     final info = [
       offer.mode?.label,
       offer.duration,
-      offer.compensation ??
+      offer.payLabel ??
           switch (offer.pay) {
             Pay.paid => 'Rémunéré',
             Pay.unpaid => 'Non rémunéré',
             _ => null,
           },
-      offer.experience,
+      offer.experienceLabel,
     ].nonNulls;
     final due = dueLabel(offer.deadline, offer.instant);
     return Panel(
@@ -430,10 +430,11 @@ class LibraryStatus extends StatelessWidget {
           )
         else ...[
           InlineError((model.failure ?? OfferFailure.unavailable).message),
-          OutlinedButton(
-            onPressed: model.reload,
-            child: const Text('Réessayer'),
-          ),
+          if (!model.revoked)
+            OutlinedButton(
+              onPressed: model.reload,
+              child: const Text('Réessayer'),
+            ),
         ],
       ],
     ),

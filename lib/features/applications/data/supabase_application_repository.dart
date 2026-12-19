@@ -1,5 +1,6 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../statistics/domain/statistics.dart';
 import '../domain/application.dart';
 
 class SupabaseApplicationRepository implements ApplicationRepository {
@@ -32,6 +33,12 @@ class SupabaseApplicationRepository implements ApplicationRepository {
         _ => TrackingFailure.unavailable,
       };
     }
+  }
+
+  @override
+  Future<Statistics> statistics(String account, String period) async {
+    final data = await _call(account, 'read_my_statistics', {'period': period});
+    return Statistics.fromJson(data, period);
   }
 
   @override

@@ -1,5 +1,6 @@
 import '../../opportunities/domain/offer.dart';
 import '../../profile/domain/profile.dart';
+import '../../statistics/domain/statistics.dart';
 
 typedef Fields = Map<String, dynamic>;
 
@@ -281,6 +282,7 @@ enum TrackingFailure implements Exception {
 }
 
 abstract interface class ApplicationRepository {
+  Future<Statistics> statistics(String account, String period);
   Future<List<Dossier>> load(String account);
   Future<Dossier> change(String account, String operation, Fields payload);
 }

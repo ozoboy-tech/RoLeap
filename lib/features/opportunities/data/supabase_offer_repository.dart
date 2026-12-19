@@ -2,10 +2,11 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../profile/domain/profile.dart';
 import '../domain/offer.dart';
+import '../domain/search.dart';
 
 typedef _Row = Map<String, dynamic>;
 
-class SupabaseOfferRepository implements OfferRepository {
+class SupabaseOfferRepository implements OfferRepository, SearchRepository {
   SupabaseOfferRepository(this.client);
   final SupabaseClient client;
 
@@ -18,10 +19,9 @@ class SupabaseOfferRepository implements OfferRepository {
 
     check();
     try {
-      final result = await client.rpc<_Row>(
-        name,
-        params: {'expected_account': account, ...params},
-      );
+      final result = await client
+          .rpc<_Row>(name, params: {'expected_account': account, ...params})
+          .timeout(const Duration(seconds: 25));
       check();
       if (result['owner_id'] != account) throw OfferFailure.session;
       return result;
@@ -38,6 +38,16 @@ class SupabaseOfferRepository implements OfferRepository {
         _ => OfferFailure.unavailable,
       };
     }
+  }
+
+  @override
+  Future<SearchLibrary> searches(String account, {SearchJson? change}) async {
+    final row = await _rpc(
+      account,
+      change == null ? 'read_my_searches' : 'change_my_search',
+      {'payload': ?change},
+    );
+    return SearchLibrary.fromJson(row);
   }
 
   @override
@@ -137,6 +147,14 @@ class SupabaseOfferRepository implements OfferRepository {
         compensation: row['compensation'],
         duration: row['duration_label'],
         experience: row['experience_label'],
+        occupation: row['occupation'],
+        experienceMin: row['experience_min'],
+        amountMin: row['amount_min'],
+        amountMax: row['amount_max'],
+        currency: row['currency'],
+        payPeriod: row['pay_period'] == null
+            ? null
+            : PayPeriod.values.byName(row['pay_period']),
         deadline: _day(row['deadline']),
         instant: _time(row['deadline_at']),
         published: _time(row['published_at']),

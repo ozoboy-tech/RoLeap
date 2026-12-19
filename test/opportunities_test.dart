@@ -5,11 +5,13 @@ import 'package:material_ui/material_ui.dart';
 import 'package:roleap/features/home/presentation/home_screen.dart';
 import 'package:roleap/features/opportunities/domain/feed.dart';
 import 'package:roleap/features/opportunities/domain/offer.dart';
+import 'package:roleap/features/opportunities/domain/search.dart';
 import 'package:roleap/features/opportunities/presentation/offer_controller.dart';
 import 'package:roleap/features/profile/domain/profile.dart';
 import 'package:roleap/main.dart';
 
 import 'support/fake_auth.dart';
+import 'support/preview.dart';
 
 final today = DateTime.utc(2026, 12, 16);
 final choices = Profile(
@@ -129,6 +131,47 @@ class _Offers implements OfferRepository {
   }
 }
 
+class _SearchOffers extends _Offers implements SearchRepository {
+  final saved = <String, SearchJson>{};
+  final commands = <SearchJson>[];
+  int enabled = 1, healthy = 1;
+  OfferFailure? searchFailure;
+  Completer<void>? delayed;
+
+  @override
+  Future<SearchLibrary> searches(String account, {SearchJson? change}) async {
+    await delayed?.future;
+    if (searchFailure != null) throw searchFailure!;
+    if (change != null) {
+      commands.add(change);
+      final id = change['id'] as String;
+      if (change['delete'] == true) {
+        saved.remove(id);
+      } else {
+        final other = saved[change['pause_id']];
+        if (other != null) {
+          other['slot'] = null;
+          other['version']++;
+        }
+        saved[id] = {
+          ...change,
+          'version': change['version'] + 1,
+          'slot': change['active'] != true
+              ? null
+              : saved[id]?['slot'] ??
+                    [1, 2, 3, 4, 5].firstWhere(
+                      (n) => !saved.values.any((s) => s['slot'] == n),
+                    ),
+        };
+      }
+    }
+    return SearchLibrary.fromJson({
+      'health': {'enabled': enabled, 'healthy': healthy},
+      'searches': saved.values.toList(),
+    });
+  }
+}
+
 void main() {
   late _Offers repo;
   setUp(() => repo = _Offers());
@@ -209,7 +252,105 @@ void main() {
     expect(model.failure, OfferFailure.session);
   });
 
+  test('Le montant, la période et la devise doivent être comparables', () {
+    Offer paid({
+      int? low,
+      int? high,
+      String currency = 'XOF',
+      PayPeriod unit = PayPeriod.month,
+    }) => Offer(
+      key: (id: '1', personal: false),
+      title: 'Mission',
+      created: today,
+      pay: Pay.paid,
+      currency: currency,
+      payPeriod: unit,
+      amountMin: low,
+      amountMax: high,
+    );
+    final f = Feed(amount: 120000, currency: 'XOF', period: PayPeriod.month);
+    expect(f.match(paid(low: 120000)), Match.yes);
+    expect(f.match(paid(high: 119999)), Match.no);
+    expect(f.match(paid(low: 100000, high: 130000)), Match.uncertain);
+    expect(f.match(paid(high: 100, currency: 'EUR')), Match.uncertain);
+    expect(f.match(paid(low: 130000, unit: PayPeriod.year)), Match.uncertain);
+    expect(f.match(sample('Sans solde', pay: Pay.unpaid)), Match.no);
+  });
+  test('Les critères enregistrés suivent le jour et le profil courant', () {
+    final c = Criteria()
+      ..query = '  economiste  '
+      ..occupation = 'Études'
+      ..mode = Mode.hybrid
+      ..category = Goal.employment
+      ..days = 7
+      ..experience = 2
+      ..place = 'Segou'
+      ..order = Order.recent;
+    final copy = c.copy();
+    c.remove('place');
+    expect(copy.place, 'Segou');
+    expect(copy.query, 'economiste');
+    expect(copy.order, Order.recent);
+    final offer = Offer(
+      key: (id: '1', personal: false),
+      title: 'Économiste',
+      occupation: 'Chargé d’études',
+      mode: Mode.hybrid,
+      location: 'Ségou',
+      created: today,
+      published: today.subtract(const Duration(days: 6)),
+      experienceMin: 2,
+      category: Goal.employment,
+    );
+    expect(copy.feed(choices, today).match(offer), Match.yes);
+    expect(
+      copy.feed(choices, today.add(const Duration(days: 1))).match(offer),
+      Match.no,
+    );
+    final other = Profile(goals: [Goal.internship], mobility: Mobility.remote);
+    expect(copy.feed(other, today).match(offer), Match.no);
+    copy.personalized = false;
+    expect(copy.feed(other, today).match(offer), Match.yes);
+    copy.experience = 1;
+    expect(copy.feed(choices, today).match(offer), Match.no);
+    expect(Feed(experience: 0).match(sample('Stage')), Match.uncertain);
+    expect(Feed(publishedSince: today).match(sample('Stage')), Match.uncertain);
+    expect(Feed(mode: Mode.onsite).match(offer), Match.no);
+  });
+  for (final denyOffers in [true, false]) {
+    test(
+      'La révocation de ${denyOffers ? "la liste" : "la recherche"} invalide la seconde lecture',
+      () async {
+        final source = _SearchOffers()..add(sample('A'));
+        final model = OfferController(source, 'A');
+        addTearDown(model.dispose);
+        await model.reload();
+        model.remember(Criteria()..query = 'Mission');
+        final wait = Completer<void>();
+        if (denyOffers) {
+          source.failure = OfferFailure.session;
+          source.delayed = wait;
+        } else {
+          source.searchFailure = OfferFailure.session;
+          source.pending = wait;
+        }
+        final request = model.reload();
+        await Future<void>.delayed(Duration.zero);
+        expect(model.revoked, isTrue);
+        wait.complete();
+        await request;
+        expect(model.library, isNull);
+        expect(model.recent, isEmpty);
+        expect(model.loaded, isFalse);
+        expect(model.offers, isEmpty);
+        expect(await model.updateSearches(), isFalse);
+        await expectLater(model.save({}), throwsA(OfferFailure.session));
+      },
+    );
+  }
+
   Future<void> launch(WidgetTester t, {bool compact = false}) async {
+    await previewFonts(t);
     t.view.physicalSize = Size(compact ? 320 : 411, 850);
     t.view.devicePixelRatio = 1;
     t.platformDispatcher.platformBrightnessTestValue = compact
@@ -225,11 +366,14 @@ void main() {
     addTearDown(t.platformDispatcher.clearAccessibilityFeaturesTestValue);
     final auth = FakeAuth()..restored = FakeAuth.user;
     await t.pumpWidget(
-      RoLeapApp(
-        service: auth,
-        profiles: _Profiles(),
-        offers: repo,
-        links: auth.links.stream,
+      RepaintBoundary(
+        key: const ValueKey("preview"),
+        child: RoLeapApp(
+          service: auth,
+          profiles: _Profiles(),
+          offers: repo,
+          links: auth.links.stream,
+        ),
       ),
     );
     await t.pumpAndSettle();
@@ -258,6 +402,138 @@ void main() {
     await t.enterText(f, text);
     await t.pumpAndSettle();
   }
+
+  for (final compact in [false, true]) {
+    testWidgets(
+      'Filtres, retrait ciblé et recherches récentes, compact $compact',
+      (t) async {
+        final source = _SearchOffers()
+          ..add(sample('Stage en finance', location: 'Ségou'));
+        repo = source;
+        await launch(t, compact: compact);
+        await feed(t);
+        await snap(t, 'fil-$compact');
+        await tap(t, 'Filtres');
+        await snap(t, 'filtres-$compact');
+        await t.enterText(find.byType(TextFormField).first, 'finance');
+        await t.enterText(find.byType(TextFormField).at(2), 'Bamako');
+        await tap(t, 'Afficher les résultats');
+        expect(find.text('Stage en finance'), findsNothing);
+        await tap(t, 'Retirer le lieu et relancer');
+        expect(find.text('Stage en finance'), findsOneWidget);
+        expect(find.text('finance'), findsOneWidget);
+        await tap(t, 'Suggestions et recherches récentes');
+        expect(find.text('Suggestions'), findsOneWidget);
+        await tap(t, 'Effacer');
+        expect(find.text('Recherches récentes'), findsNothing);
+        await tap(t, 'Stage en finance');
+        expect(find.text('Stage en finance'), findsWidgets);
+        expect(t.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'Enregistrer, suspendre, modifier et supprimer, compact $compact',
+      (t) async {
+        final source = _SearchOffers()
+          ..enabled = 0
+          ..healthy = 0;
+        repo = source;
+        await launch(t, compact: compact);
+        await feed(t);
+        expect(find.text('Aucune source activée'), findsOneWidget);
+        await snap(t, 'sources-$compact');
+        await t.enterText(find.byType(TextField).first, 'Analyse');
+        await tap(t, 'Enregistrer la recherche');
+        await t.enterText(find.byType(TextFormField).first, 'Mes stages');
+        await tap(t, 'Alerte de nouvelles offres');
+        await tap(t, 'Tous les jours');
+        await snap(t, 'sauver-$compact');
+        await tap(t, 'Enregistrer la recherche');
+        expect(source.commands.single['frequency'], 'daily');
+        expect(source.commands.single['filters']['query'], 'Analyse');
+        await tap(t, 'Mes recherches');
+        await snap(t, 'enregistrees-$compact');
+        await tap(t, 'Gérer Mes stages');
+        await tap(t, 'Mettre en pause');
+        expect(source.saved.values.single['slot'], isNull);
+        await tap(t, 'Gérer Mes stages');
+        await tap(t, 'Modifier la recherche');
+        await t.enterText(find.byType(TextFormField).first, 'Études');
+        await tap(t, 'Enregistrer les modifications');
+        expect(source.saved.values.single['slot'], isNull);
+        expect(source.saved.values.single['frequency'], 'daily');
+        await tap(t, 'Gérer Études');
+        await tap(t, 'Activer');
+        expect(find.text('1 sur 5'), findsOneWidget);
+        await tap(t, 'Gérer Études');
+        await tap(t, 'Supprimer');
+        await tap(t, 'Annuler');
+        expect(source.saved.length, 1);
+        await tap(t, 'Gérer Études');
+        await tap(t, 'Supprimer');
+        await tap(t, 'Supprimer la recherche');
+        expect(source.commands.last['confirmed'], true);
+        expect(source.saved, isEmpty);
+        expect(t.takeException(), isNull);
+      },
+    );
+  }
+  testWidgets('Le remplacement à cinq demande une cible et une confirmation', (
+    t,
+  ) async {
+    final source = _SearchOffers();
+    repo = source;
+    for (int i = 1; i <= 6; i++) {
+      source.saved['$i'] = {
+        'name': 'Fil $i',
+        'id': '$i',
+        'version': 2,
+        'slot': i > 5 ? null : i,
+        'frequency': 'weekly',
+        'filters': (Criteria()..query = 'Poste $i').toJson(),
+      };
+    }
+    await launch(t);
+    await feed(t);
+    await tap(t, 'Mes recherches');
+    await tap(t, 'Gérer Fil 6');
+    await tap(t, 'Activer');
+    await tap(t, 'Annuler');
+    expect(source.commands, isEmpty);
+    await tap(t, 'Gérer Fil 6');
+    await tap(t, 'Activer');
+    await tap(t, 'À mettre en pause');
+    await tap(t, 'Fil 2');
+    await snap(t, 'remplacer');
+    await tap(t, 'Confirmer le changement');
+    expect(source.commands.single['pause_id'], '2');
+    expect(source.commands.single['pause_version'], 2);
+    expect(source.commands.single['confirmed'], true);
+    expect(source.saved['2']!['slot'], isNull);
+    expect(source.saved['6']!['slot'], 2);
+    await tap(t, 'Fil 6');
+    expect(find.text('Poste 6'), findsOneWidget);
+  });
+  testWidgets('Ne pas transformer une panne de collecte en recherche vide', (
+    t,
+  ) async {
+    final source = _SearchOffers()..enabled = 2;
+    repo = source;
+    await launch(t);
+    await feed(t);
+    expect(find.text('Résultats partiels'), findsOneWidget);
+    source.healthy = 0;
+    await tap(t, 'Actualiser');
+    expect(find.text('Sources indisponibles'), findsOneWidget);
+    source.searchFailure = OfferFailure.unavailable;
+    await tap(t, 'Réessayer');
+    expect(find.text('État des sources inconnu'), findsOneWidget);
+    source.searchFailure = null;
+    source.healthy = 2;
+    await tap(t, 'Réessayer');
+    expect(find.text('État des sources inconnu'), findsNothing);
+  });
 
   testWidgets(
     'Accueil, création sans lien, modification et retrait sans perdre la fiche',
